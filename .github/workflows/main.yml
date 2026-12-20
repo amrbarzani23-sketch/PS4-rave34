@@ -5,6 +5,9 @@ on:
     branches: [ main ]
   workflow_dispatch:
 
+permissions:
+  contents: write
+
 jobs:
   build-unsigned-ipa:
     runs-on: macos-latest
@@ -13,7 +16,7 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Create project files and custom iOS app icon
+      - name: Create project files and Xbox 4K-style icon
         run: |
           mkdir -p Sources/Assets.xcassets/AppIcon.appiconset
 
@@ -58,36 +61,51 @@ jobs:
                   pixels[idx+2] = max(0, min(255, int(b)))
                   pixels[idx+3] = max(0, min(255, int(a)))
 
+          # Matte black background + subtle emerald radial glow
           for y in range(H):
               for x in range(W):
                   dx = (x - cx) / cx
                   dy = (y - cy) / cy
                   dist = math.hypot(dx, dy)
-                  glow = max(0.0, 1.0 - dist * 1.15) ** 2
-                  set_px(x, y, 10 + glow * 28, 12 + glow * 155, 26 + glow * 215, 255)
+                  glow = max(0.0, 1.0 - dist * 1.1) ** 2.2
+                  r = 6 + glow * 16
+                  g = 8 + glow * 145
+                  b = 7 + glow * 16
+                  set_px(x, y, r, g, b, 255)
 
-          for deg in range(0, 3600):
-              ang = math.radians(deg / 10.0)
-              for rad in range(330, 354):
-                  set_px(int(cx + math.cos(ang) * rad), int(cy + math.sin(ang) * rad), 0, 235, 255, 255)
+          # Crisp Xbox-green sphere (glossy 4K shading)
+          sphere_r = 340.0
+          for y in range(int(cy - sphere_r), int(cy + sphere_r)):
+              for x in range(int(cx - sphere_r), int(cx + sphere_r)):
+                  dx = x - cx
+                  dy = y - cy
+                  d = math.hypot(dx, dy)
+                  if d <= sphere_r:
+                      # Normalized lighting from top-left
+                      nx = dx / sphere_r
+                      ny = dy / sphere_r
+                      nz = math.sqrt(max(0.0, 1.0 - nx*nx - ny*ny))
+                      light = max(0.0, -0.35*nx - 0.55*ny + 0.75*nz)
+                      spec = max(0.0, -0.25*nx - 0.55*ny + 0.8*nz) ** 18
 
-          for y in range(int(cy - 90), int(cy + 90)):
-              for x in range(int(cx - 230), int(cx + 230)):
-                  if ((x - (cx - 165))**2 + (y - cy)**2 <= 115**2) or ((x - (cx + 165))**2 + (y - cy)**2 <= 115**2):
-                      set_px(x, y, 255, 255, 255, 255)
-                  elif abs(y - cy) <= 75:
-                      set_px(x, y, 240, 248, 255, 255)
+                      # Base Xbox green (#107C10) with glossy highlight
+                      r = 12 + light * 28 + spec * 190
+                      g = 85 + light * 120 + spec * 165
+                      b = 12 + light * 24 + spec * 190
+                      set_px(x, y, r, g, b, 255)
 
-          for y in range(int(cy - 48), int(cy + 48)):
-              for x in range(int(cx - 195), int(cx - 135)):
-                  if abs(x - (cx - 165)) < 16 or abs(y - cy) < 16:
-                      set_px(x, y, 130, 60, 255, 255)
-
-          for ox, oy in [(-28, 0), (28, 0), (0, -28), (0, 28)]:
-              for y in range(int(cy + oy - 18), int(cy + oy + 18)):
-                  for x in range(int(cx + 165 + ox - 18), int(cx + 165 + ox + 18)):
-                      if (x - (cx + 165 + ox))**2 + (y - (cy + oy))**2 <= 15**2:
-                          set_px(x, y, 0, 220, 255, 255)
+          # Dark stylized X slash across the sphere
+          for y in range(int(cy - sphere_r), int(cy + sphere_r)):
+              for x in range(int(cx - sphere_r), int(cx + sphere_r)):
+                  dx = x - cx
+                  dy = y - cy
+                  if math.hypot(dx, dy) <= sphere_r * 0.94:
+                      # Curved X arms
+                      t1 = abs(dy - (0.0008 * dx * dx - 140) - (dx * 0.82))
+                      t2 = abs(dy - (0.0008 * dx * dx - 140) + (dx * 0.82))
+                      width = 48 + max(0, (abs(dx) / sphere_r)) * 28
+                      if (t1 < width or t2 < width) and dy > -260:
+                          set_px(x, y, 10, 14, 10, 255)
 
           def png_chunk(tag, data):
               crc = zlib.crc32(tag + data) & 0xFFFFFFFF
@@ -106,13 +124,13 @@ jobs:
           PYEOF
 
           cat << 'EOF' > project.yml
-          name: CloudHub
+          name: XboxCloud
           options:
             bundleIdPrefix: com.amrhub
             deploymentTarget:
               iOS: "15.0"
           targets:
-            CloudHub:
+            XboxCloud:
               type: application
               platform: iOS
               sources:
@@ -121,10 +139,10 @@ jobs:
                 path: Sources/Info.plist
               settings:
                 base:
-                  PRODUCT_BUNDLE_IDENTIFIER: com.amrhub.cloudgaming
+                  PRODUCT_BUNDLE_IDENTIFIER: com.amrhub.xboxcloud
                   ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
-                  MARKETING_VERSION: "1.1"
-                  CURRENT_PROJECT_VERSION: "2"
+                  MARKETING_VERSION: "2.0"
+                  CURRENT_PROJECT_VERSION: "4"
                   CODE_SIGNING_ALLOWED: "NO"
                   CODE_SIGNING_IDENTITY: ""
                   CODE_SIGNING_REQUIRED: "NO"
@@ -138,15 +156,15 @@ jobs:
           <plist version="1.0">
           <dict>
               <key>CFBundleName</key>
-              <string>CloudHub</string>
+              <string>Xbox Cloud</string>
               <key>CFBundleDisplayName</key>
-              <string>CloudHub</string>
+              <string>Xbox Cloud</string>
               <key>CFBundleIdentifier</key>
               <string>$(PRODUCT_BUNDLE_IDENTIFIER)</string>
               <key>CFBundleVersion</key>
-              <string>2</string>
+              <string>4</string>
               <key>CFBundleShortVersionString</key>
-              <string>1.1</string>
+              <string>2.0</string>
               <key>CFBundlePackageType</key>
               <string>APPL</string>
               <key>CFBundleExecutable</key>
@@ -161,9 +179,9 @@ jobs:
               <false/>
               <key>UISupportedInterfaceOrientations</key>
               <array>
-                  <string>UIInterfaceOrientationPortrait</string>
                   <string>UIInterfaceOrientationLandscapeLeft</string>
                   <string>UIInterfaceOrientationLandscapeRight</string>
+                  <string>UIInterfaceOrientationPortrait</string>
               </array>
               <key>NSAppTransportSecurity</key>
               <dict>
@@ -179,7 +197,7 @@ jobs:
           import WebKit
 
           @main
-          struct CloudHubApp: App {
+          struct XboxCloudApp: App {
               var body: some Scene {
                   WindowGroup {
                       ContentView()
@@ -190,211 +208,63 @@ jobs:
           }
 
           struct ContentView: View {
-              @State private var currentURL = URL(string: "https://www.xbox.com/play")!
-              @State private var showMenu = false
-              @State private var customURLText = "https://www.xbox.com/play"
               @State private var reloadToken = UUID()
-              @State private var selectedRegion = "Auto"
-              @State private var desktopMode = false
-              @State private var sessionSeconds = 0
-              @State private var timerRunning = true
+              @State private var showControls = false
+              @State private var desktopMode = true
 
-              private let regions = ["Auto", "West Europe", "East US", "US West", "Japan East", "Brazil South"]
-              private let sessionTimer = Timer.publish(every: 1, on: .main, in: .common).autoconnect()
-
-              var formattedTime: String {
-                  let h = sessionSeconds / 3600
-                  let m = (sessionSeconds % 3600) / 60
-                  let s = sessionSeconds % 60
-                  return String(format: "%02d:%02d:%02d", h, m, s)
-              }
+              private let cloudURL = URL(string: "https://www.xbox.com/play")!
 
               var body: some View {
                   ZStack(alignment: .topTrailing) {
-                      CloudWebView(
-                          url: currentURL,
-                          regionHint: selectedRegion,
-                          desktopMode: desktopMode
-                      )
-                      .id(reloadToken)
-                      .ignoresSafeArea()
+                      XboxWebView(url: cloudURL, desktopMode: desktopMode)
+                          .id(reloadToken)
+                          .ignoresSafeArea()
 
-                      // Tap outside to close menu
-                      if showMenu {
-                          Color.black.opacity(0.35)
-                              .ignoresSafeArea()
-                              .onTapGesture {
-                                  withAnimation(.easeInOut(duration: 0.2)) {
-                                      showMenu = false
-                                  }
-                              }
-                      }
-
-                      // Open / Close Menu Button
-                      VStack(alignment: .trailing, spacing: 10) {
+                      // Minimal floating menu button in top-right corner
+                      VStack(alignment: .trailing, spacing: 8) {
                           Button(action: {
-                              withAnimation(.easeInOut(duration: 0.2)) {
-                                  showMenu.toggle()
+                              withAnimation(.easeInOut(duration: 0.15)) {
+                                  showControls.toggle()
                               }
                           }) {
-                              Image(systemName: showMenu ? "xmark" : "slider.horizontal.3")
-                                  .font(.system(size: 16, weight: .bold))
-                                  .foregroundColor(.white)
-                                  .padding(11)
-                                  .background(Color.black.opacity(0.75))
-                                  .overlay(
-                                      Circle().stroke(Color.cyan.opacity(0.7), lineWidth: 1.2)
-                                  )
+                              Image(systemName: showControls ? "xmark" : "ellipsis")
+                                  .font(.system(size: 14, weight: .bold))
+                                  .foregroundColor(.white.opacity(0.9))
+                                  .padding(9)
+                                  .background(Color.black.opacity(0.45))
                                   .clipShape(Circle())
                           }
 
-                          if showMenu {
-                              ScrollView {
-                                  VStack(alignment: .leading, spacing: 12) {
-                                      HStack {
-                                          Text("CloudHub")
-                                              .font(.headline)
-                                              .foregroundColor(.cyan)
-                                          Spacer()
-                                          Text(formattedTime)
-                                              .font(.system(size: 12, design: .monospaced))
-                                              .foregroundColor(.green)
-                                      }
+                          if showControls {
+                              VStack(alignment: .leading, spacing: 10) {
+                                  Text("Xbox Cloud")
+                                      .font(.caption.bold())
+                                      .foregroundColor(Color(red: 0.15, green: 0.85, blue: 0.25))
 
-                                      HStack(spacing: 8) {
-                                          Button(timerRunning ? "Pause Timer" : "Resume") {
-                                              timerRunning.toggle()
-                                          }
-                                          .font(.caption)
-                                          .padding(.horizontal, 10)
-                                          .padding(.vertical, 6)
-                                          .background(Color.white.opacity(0.12))
-                                          .cornerRadius(8)
-
-                                          Button("Reset") {
-                                              sessionSeconds = 0
-                                          }
-                                          .font(.caption)
-                                          .padding(.horizontal, 10)
-                                          .padding(.vertical, 6)
-                                          .background(Color.white.opacity(0.12))
-                                          .cornerRadius(8)
-
-                                          Spacer()
-
-                                          Button("Reload") {
-                                              reloadToken = UUID()
-                                              showMenu = false
-                                          }
-                                          .font(.caption)
-                                          .padding(.horizontal, 10)
-                                          .padding(.vertical, 6)
-                                          .background(Color.cyan.opacity(0.25))
-                                          .cornerRadius(8)
-                                      }
-
-                                      Divider().background(Color.gray.opacity(0.5))
-
-                                      Group {
-                                          menuButton("Xbox Cloud Gaming", url: "https://www.xbox.com/play")
-                                          menuButton("Game Pass Ultimate", url: "https://www.xbox.com/xbox-game-pass")
-                                          menuButton("GeForce NOW", url: "https://play.geforcenow.com")
-                                          menuButton("Better xCloud Web", url: "https://better-xcloud.github.io")
-                                      }
-
-                                      Divider().background(Color.gray.opacity(0.5))
-
-                                      Toggle("Desktop Mode UA", isOn: $desktopMode)
-                                          .font(.caption)
-                                          .foregroundColor(.white)
-                                          .onChange(of: desktopMode) { _ in
-                                              reloadToken = UUID()
-                                          }
-
-                                      HStack {
-                                          Text("Region Tag")
-                                              .font(.caption)
-                                              .foregroundColor(.white)
-                                          Spacer()
-                                          Picker("Region", selection: $selectedRegion) {
-                                              ForEach(regions, id: \.self) { r in
-                                                  Text(r).tag(r)
-                                              }
-                                          }
-                                          .pickerStyle(.menu)
-                                      }
-
-                                      Divider().background(Color.gray.opacity(0.5))
-
-                                      TextField("https://...", text: $customURLText)
-                                          .textFieldStyle(.roundedBorder)
-                                          .font(.caption)
-                                          .autocapitalization(.none)
-                                          .disableAutocorrection(true)
-
-                                      Button(action: {
-                                          let trimmed = customURLText.trimmingCharacters(in: .whitespacesAndNewlines)
-                                          if let valid = URL(string: trimmed) {
-                                              currentURL = valid
-                                              reloadToken = UUID()
-                                          }
-                                          showMenu = false
-                                      }) {
-                                          Text("Open URL")
-                                              .font(.caption.bold())
-                                              .frame(maxWidth: .infinity)
-                                              .padding(.vertical, 8)
-                                              .background(Color.cyan.opacity(0.3))
-                                              .foregroundColor(.white)
-                                              .cornerRadius(8)
-                                      }
+                                  Button("Reload Stream") {
+                                      reloadToken = UUID()
+                                      showControls = false
                                   }
-                                  .padding(14)
+                                  .font(.caption)
+                                  .foregroundColor(.white)
+
+                                  Toggle("PC Mode UA", isOn: $desktopMode)
+                                      .font(.caption)
+                                      .foregroundColor(.white)
+                                      .onChange(of: desktopMode) { _ in
+                                          reloadToken = UUID()
+                                      }
                               }
-                              .frame(width: 265)
-                              .frame(maxHeight: 430)
-                              .background(Color(white: 0.08).opacity(0.96))
-                              .overlay(
-                                  RoundedRectangle(cornerRadius: 16)
-                                      .stroke(Color.cyan.opacity(0.4), lineWidth: 1)
-                              )
-                              .cornerRadius(16)
+                              .padding(12)
+                              .frame(width: 170)
+                              .background(Color(white: 0.08).opacity(0.92))
+                              .cornerRadius(12)
                           }
                       }
-                      .padding(.top, 14)
-                      .padding(.trailing, 14)
+                      .padding(.top, 10)
+                      .padding(.trailing, 12)
                   }
                   .applyHiddenSystemOverlays()
-                  .onReceive(sessionTimer) { _ in
-                      if timerRunning {
-                          sessionSeconds += 1
-                      }
-                  }
-              }
-
-              private func menuButton(_ title: String, url: String) -> some View {
-                  Button(action: {
-                      if let target = URL(string: url) {
-                          currentURL = target
-                          customURLText = url
-                          reloadToken = UUID()
-                      }
-                      showMenu = false
-                  }) {
-                      HStack {
-                          Text(title)
-                              .font(.subheadline)
-                              .foregroundColor(.white)
-                          Spacer()
-                          Image(systemName: "arrow.up.right")
-                              .font(.caption2)
-                              .foregroundColor(.cyan)
-                      }
-                      .padding(.vertical, 6)
-                      .padding(.horizontal, 10)
-                      .background(Color.white.opacity(0.08))
-                      .cornerRadius(8)
-                  }
               }
           }
 
@@ -409,19 +279,19 @@ jobs:
               }
           }
 
-          struct CloudWebView: UIViewRepresentable {
+          struct XboxWebView: UIViewRepresentable {
               let url: URL
-              let regionHint: String
               let desktopMode: Bool
 
               func makeUIView(context: Context) -> WKWebView {
                   let config = WKWebViewConfiguration()
+                  // Keeps your Microsoft / Xbox account signed in permanently
                   config.websiteDataStore = .default()
                   config.allowsInlineMediaPlayback = true
                   config.mediaTypesRequiringUserActionForPlayback = []
                   config.allowsPictureInPictureMediaPlayback = false
 
-                  let injectedJS = """
+                  let fullScreenJS = """
                   (function() {
                     var meta = document.querySelector('meta[name="viewport"]');
                     if (!meta) {
@@ -431,14 +301,13 @@ jobs:
                     }
                     meta.content = 'width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover';
                     document.documentElement.style.webkitUserSelect = 'none';
-                    document.documentElement.style.overflow = 'hidden';
-                    window.__CLOUDHUB_REGION__ = '\(regionHint)';
                   })();
                   """
-                  let userScript = WKUserScript(source: injectedJS, injectionTime: .atDocumentEnd, forMainFrameOnly: false)
-                  config.userContentController.addUserScript(userScript)
+                  let script = WKUserScript(source: fullScreenJS, injectionTime: .atDocumentEnd, forMainFrameOnly: false)
+                  config.userContentController.addUserScript(script)
 
                   let webView = WKWebView(frame: .zero, configuration: config)
+                  // PC Mode (Desktop Safari) on by default so it runs full web cloud gaming
                   if desktopMode {
                       webView.customUserAgent = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Safari/605.1.15"
                   } else {
@@ -459,7 +328,7 @@ jobs:
               }
 
               func updateUIView(_ webView: WKWebView, context: Context) {
-                  if webView.url?.absoluteString != url.absoluteString {
+                  if webView.url == nil {
                       webView.load(URLRequest(url: url))
                   }
               }
@@ -470,6 +339,7 @@ jobs:
 
               class Coordinator: NSObject, WKNavigationDelegate {
                   func webView(_ webView: WKWebView, decidePolicyFor navigationAction: WKNavigationAction, decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {
+                      // Keeps Microsoft login popups inside the app
                       if navigationAction.targetFrame == nil, let url = navigationAction.request.url {
                           webView.load(URLRequest(url: url))
                           decisionHandler(.cancel)
@@ -490,8 +360,8 @@ jobs:
       - name: Build unsigned .app
         run: |
           xcodebuild clean build \
-            -project CloudHub.xcodeproj \
-            -scheme CloudHub \
+            -project XboxCloud.xcodeproj \
+            -scheme XboxCloud \
             -configuration Release \
             -sdk iphoneos \
             -derivedDataPath build \
@@ -502,12 +372,14 @@ jobs:
       - name: Package unsigned IPA
         run: |
           mkdir -p Payload
-          cp -r build/Build/Products/Release-iphoneos/CloudHub.app Payload/
-          zip -r CloudHub-unsigned.ipa Payload
+          cp -r build/Build/Products/Release-iphoneos/XboxCloud.app Payload/
+          zip -r XboxCloud-unsigned.ipa Payload
           rm -rf Payload
 
-      - name: Upload unsigned IPA artifact
-        uses: actions/upload-artifact@v4
+      - name: Publish direct IPA to GitHub Release
+        uses: softprops/action-gh-release@v2
         with:
-          name: CloudHub-unsigned-IPA
-          path: CloudHub-unsigned.ipa
+          tag_name: latest-ipa
+          name: Xbox Cloud Unsigned IPA (Latest)
+          make_latest: true
+          files: XboxCloud-unsigned.ipa
