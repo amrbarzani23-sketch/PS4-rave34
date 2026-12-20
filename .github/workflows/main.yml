@@ -1,0 +1,359 @@
+name: main
+
+on:
+  push:
+    branches: [ main ]
+  workflow_dispatch:
+
+jobs:
+  build-unsigned-ipa:
+    runs-on: macos-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Create project files and custom iOS app icon
+        run: |
+          mkdir -p Sources/Assets.xcassets/AppIcon.appiconset
+
+          cat << 'EOF' > Sources/Assets.xcassets/Contents.json
+          {
+            "info" : {
+              "author" : "xcode",
+              "version" : 1
+            }
+          }
+          EOF
+
+          cat << 'EOF' > Sources/Assets.xcassets/AppIcon.appiconset/Contents.json
+          {
+            "images" : [
+              {
+                "filename" : "icon-1024.png",
+                "idiom" : "universal",
+                "platform" : "ios",
+                "size" : "1024x1024"
+              }
+            ],
+            "info" : {
+              "author" : "xcode",
+              "version" : 1
+            }
+          }
+          EOF
+
+          python3 - << 'PYEOF'
+          import math, struct, zlib
+
+          W, H = 1024, 1024
+          pixels = bytearray(W * H * 4)
+
+          cx, cy = W * 0.5, H * 0.5
+
+          def set_px(x, y, r, g, b, a=255):
+              if 0 <= x < W and 0 <= y < H:
+                  idx = (y * W + x) * 4
+                  pixels[idx] = max(0, min(255, int(r)))
+                  pixels[idx+1] = max(0, min(255, int(g)))
+                  pixels[idx+2] = max(0, min(255, int(b)))
+                  pixels[idx+3] = max(0, min(255, int(a)))
+
+          # Dark cosmic/neon background + radial glow
+          for y in range(H):
+              for x in range(W):
+                  dx = (x - cx) / cx
+                  dy = (y - cy) / cy
+                  dist = math.hypot(dx, dy)
+                  glow = max(0.0, 1.0 - dist * 1.15) ** 2
+                  r = 10 + glow * 28
+                  g = 12 + glow * 155
+                  b = 26 + glow * 215
+                  set_px(x, y, r, g, b, 255)
+
+          # Neon cyan ring
+          for deg in range(0, 3600):
+              ang = math.radians(deg / 10.0)
+              for rad in range(330, 354):
+                  x = int(cx + math.cos(ang) * rad)
+                  y = int(cy + math.sin(ang) * rad)
+                  set_px(x, y, 0, 235, 255, 255)
+
+          # Center controller glyph (rounded bar + dual circles)
+          for y in range(int(cy - 90), int(cy + 90)):
+              for x in range(int(cx - 230), int(cx + 230)):
+                  if ((x - (cx - 165))**2 + (y - cy)**2 <= 115**2) or ((x - (cx + 165))**2 + (y - cy)**2 <= 115**2):
+                      set_px(x, y, 255, 255, 255, 255)
+                  elif abs(y - cy) <= 75:
+                      set_px(x, y, 240, 248, 255, 255)
+
+          # Neon purple D-pad accent on left
+          for y in range(int(cy - 48), int(cy + 48)):
+              for x in range(int(cx - 195), int(cx - 135)):
+                  if abs(x - (cx - 165)) < 16 or abs(y - cy) < 16:
+                      set_px(x, y, 130, 60, 255, 255)
+
+          # Neon cyan action buttons on right
+          for ox, oy in [(-28, 0), (28, 0), (0, -28), (0, 28)]:
+              for y in range(int(cy + oy - 18), int(cy + oy + 18)):
+                  for x in range(int(cx + 165 + ox - 18), int(cx + 165 + ox + 18)):
+                      if (x - (cx + 165 + ox))**2 + (y - (cy + oy))**2 <= 15**2:
+                          set_px(x, y, 0, 220, 255, 255)
+
+          def png_chunk(tag, data):
+              crc = zlib.crc32(tag + data) & 0xFFFFFFFF
+              return struct.pack("!I", len(data)) + tag + data + struct.pack("!I", crc)
+
+          raw = bytearray()
+          stride = W * 4
+          for y in range(H):
+              raw.append(0)
+              raw.extend(pixels[y*stride:(y+1)*stride])
+
+          ihdr = struct.pack("!IIBBBBB", W, H, 8, 6, 0, 0, 0)
+          png = b"\x89PNG\r\n\x1a\n" + png_chunk(b"IHDR", ihdr) + png_chunk(b"IDAT", zlib.compress(bytes(raw), 6)) + png_chunk(b"IEND", b"")
+
+          with open("Sources/Assets.xcassets/AppIcon.appiconset/icon-1024.png", "wb") as f:
+              f.write(png)
+          PYEOF
+
+          cat << 'EOF' > project.yml
+          name: CloudHub
+          options:
+            bundleIdPrefix: com.amrhub
+            deploymentTarget:
+              iOS: "15.0"
+          targets:
+            CloudHub:
+              type: application
+              platform: iOS
+              sources:
+                - path: Sources
+              info:
+                path: Sources/Info.plist
+              settings:
+                base:
+                  PRODUCT_BUNDLE_IDENTIFIER: com.amrhub.cloudgaming
+                  ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+                  MARKETING_VERSION: "1.0"
+                  CURRENT_PROJECT_VERSION: "1"
+                  CODE_SIGNING_ALLOWED: "NO"
+                  CODE_SIGNING_IDENTITY: ""
+                  CODE_SIGNING_REQUIRED: "NO"
+                  SWIFT_VERSION: "5.0"
+                  TARGETED_DEVICE_FAMILY: "1,2"
+          EOF
+
+          cat << 'EOF' > Sources/Info.plist
+          <?xml version="1.0" encoding="UTF-8"?>
+          <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+          <plist version="1.0">
+          <dict>
+              <key>CFBundleName</key>
+              <string>CloudHub</string>
+              <key>CFBundleDisplayName</key>
+              <string>CloudHub</string>
+              <key>CFBundleIdentifier</key>
+              <string>$(PRODUCT_BUNDLE_IDENTIFIER)</string>
+              <key>CFBundleVersion</key>
+              <string>1</string>
+              <key>CFBundleShortVersionString</key>
+              <string>1.0</string>
+              <key>CFBundlePackageType</key>
+              <string>APPL</string>
+              <key>CFBundleExecutable</key>
+              <string>$(EXECUTABLE_NAME)</string>
+              <key>UILaunchScreen</key>
+              <dict/>
+              <key>UIRequiresFullScreen</key>
+              <true/>
+              <key>UIStatusBarHidden</key>
+              <true/>
+              <key>UIViewControllerBasedStatusBarAppearance</key>
+              <false/>
+              <key>UISupportedInterfaceOrientations</key>
+              <array>
+                  <string>UIInterfaceOrientationPortrait</string>
+                  <string>UIInterfaceOrientationLandscapeLeft</string>
+                  <string>UIInterfaceOrientationLandscapeRight</string>
+              </array>
+              <key>NSAppTransportSecurity</key>
+              <dict>
+                  <key>NSAllowsArbitraryLoads</key>
+                  <true/>
+              </dict>
+          </dict>
+          </plist>
+          EOF
+
+          cat << 'EOF' > Sources/App.swift
+          import SwiftUI
+          import WebKit
+
+          @main
+          struct CloudHubApp: App {
+              var body: some Scene {
+                  WindowGroup {
+                      ContentView()
+                          .ignoresSafeArea()
+                          .preferredColorScheme(.dark)
+                  }
+              }
+          }
+
+          struct ContentView: View {
+              @State private var currentURL = URL(string: "https://www.xbox.com/play")!
+              @State private var showMenu = false
+              @State private var customURLText = "https://www.xbox.com/play"
+
+              var body: some View {
+                  ZStack(alignment: .topTrailing) {
+                      CloudWebView(url: currentURL)
+                          .ignoresSafeArea()
+
+                      Button(action: { showMenu.toggle() }) {
+                          Image(systemName: "slider.horizontal.3")
+                              .font(.system(size: 16, weight: .semibold))
+                              .foregroundColor(.white)
+                              .padding(10)
+                              .background(Color.black.opacity(0.6))
+                              .clipShape(Circle())
+                      }
+                      .padding(.top, 12)
+                      .padding(.trailing, 14)
+
+                      if showMenu {
+                          VStack(alignment: .leading, spacing: 10) {
+                              Text("CloudHub")
+                                  .font(.headline)
+                                  .foregroundColor(.white)
+
+                              Button("Xbox Cloud Gaming") {
+                                  currentURL = URL(string: "https://www.xbox.com/play")!
+                                  showMenu = false
+                              }
+                              Button("GeForce NOW") {
+                                  currentURL = URL(string: "https://play.geforcenow.com")!
+                                  showMenu = false
+                              }
+                              Button("Amazon Luna") {
+                                  currentURL = URL(string: "https://luna.amazon.com")!
+                                  showMenu = false
+                              }
+
+                              Divider().background(Color.gray)
+
+                              TextField("https://...", text: $customURLText)
+                                  .textFieldStyle(.roundedBorder)
+                                  .autocapitalization(.none)
+                                  .disableAutocorrection(true)
+
+                              Button("Go") {
+                                  if let valid = URL(string: customURLText) {
+                                      currentURL = valid
+                                  }
+                                  showMenu = false
+                              }
+                          }
+                          .padding()
+                          .frame(width: 240)
+                          .background(Color(white: 0.1).opacity(0.95))
+                          .cornerRadius(14)
+                          .padding(.top, 56)
+                          .padding(.trailing, 14)
+                      }
+                  }
+                  .persistentSystemOverlays(.hidden)
+              }
+          }
+
+          struct CloudWebView: UIViewRepresentable {
+              let url: URL
+
+              func makeUIView(context: Context) -> WKWebView {
+                  let config = WKWebViewConfiguration()
+                  config.websiteDataStore = .default()
+                  config.allowsInlineMediaPlayback = true
+                  config.mediaTypesRequiringUserActionForPlayback = []
+                  config.allowsPictureInPictureMediaPlayback = false
+
+                  let noZoomJS = """
+                  var meta = document.createElement('meta');
+                  meta.name = 'viewport';
+                  meta.content = 'width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover';
+                  document.getElementsByTagName('head')[0].appendChild(meta);
+                  document.documentElement.style.webkitUserSelect = 'none';
+                  document.documentElement.style.overflow = 'hidden';
+                  """
+                  let userScript = WKUserScript(source: noZoomJS, injectionTime: .atDocumentEnd, forMainFrameOnly: false)
+                  config.userContentController.addUserScript(userScript)
+
+                  let webView = WKWebView(frame: .zero, configuration: config)
+                  webView.customUserAgent = "Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Mobile/15E148 Safari/604.1"
+                  webView.isOpaque = false
+                  webView.backgroundColor = .black
+                  webView.scrollView.backgroundColor = .black
+                  webView.scrollView.bounces = false
+                  webView.scrollView.showsVerticalScrollIndicator = false
+                  webView.scrollView.showsHorizontalScrollIndicator = false
+                  webView.scrollView.contentInsetAdjustmentBehavior = .never
+                  webView.allowsBackForwardNavigationGestures = true
+                  webView.navigationDelegate = context.coordinator
+
+                  webView.load(URLRequest(url: url))
+                  return webView
+              }
+
+              func updateUIView(_ webView: WKWebView, context: Context) {
+                  if webView.url?.host != url.host {
+                      webView.load(URLRequest(url: url))
+                  }
+              }
+
+              func makeCoordinator() -> Coordinator {
+                  Coordinator()
+              }
+
+              class Coordinator: NSObject, WKNavigationDelegate {
+                  func webView(_ webView: WKWebView, decidePolicyFor navigationAction: WKNavigationAction, decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {
+                      if navigationAction.targetFrame == nil, let url = navigationAction.request.url {
+                          webView.load(URLRequest(url: url))
+                          decisionHandler(.cancel)
+                          return
+                      }
+                      decisionHandler(.allow)
+                  }
+              }
+          }
+          EOF
+
+      - name: Install XcodeGen
+        run: brew install xcodegen
+
+      - name: Generate Xcode Project
+        run: xcodegen generate
+
+      - name: Build unsigned .app
+        run: |
+          xcodebuild clean build \
+            -project CloudHub.xcodeproj \
+            -scheme CloudHub \
+            -configuration Release \
+            -sdk iphoneos \
+            -derivedDataPath build \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_IDENTITY="" \
+            CODE_SIGNING_REQUIRED=NO
+
+      - name: Package unsigned IPA
+        run: |
+          mkdir -p Payload
+          cp -r build/Build/Products/Release-iphoneos/CloudHub.app Payload/
+          zip -r CloudHub-unsigned.ipa Payload
+          rm -rf Payload
+
+      - name: Upload unsigned IPA artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: CloudHub-unsigned-IPA
+          path: CloudHub-unsigned.ipa
