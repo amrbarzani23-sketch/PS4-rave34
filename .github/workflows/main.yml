@@ -110,7 +110,7 @@ jobs:
                   PRODUCT_BUNDLE_IDENTIFIER: com.amrhub.xboxcloud
                   ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
                   MARKETING_VERSION: "2.2"
-                  CURRENT_PROJECT_VERSION: "6"
+                  CURRENT_PROJECT_VERSION: "7"
                   CODE_SIGNING_ALLOWED: "NO"
                   CODE_SIGNING_IDENTITY: ""
                   CODE_SIGNING_REQUIRED: "NO"
@@ -130,7 +130,7 @@ jobs:
               <key>CFBundleIdentifier</key>
               <string>$(PRODUCT_BUNDLE_IDENTIFIER)</string>
               <key>CFBundleVersion</key>
-              <string>6</string>
+              <string>7</string>
               <key>CFBundleShortVersionString</key>
               <string>2.2</string>
               <key>CFBundlePackageType</key>
@@ -348,10 +348,16 @@ jobs:
           zip -r XboxCloud-unsigned.ipa Payload
           rm -rf Payload
 
-      - name: Publish direct IPA to GitHub Release
-        uses: softprops/action-gh-release@v2
+      - name: Publish IPA to GitHub Releases page
+        uses: softprops/action-gh-release@v3
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         with:
           tag_name: latest-ipa
-          name: Xbox Cloud Unsigned IPA (Latest)
+          name: Xbox Cloud Unsigned IPA (Build ${{ github.run_number }})
+          body: "Unsigned IPA from workflow run #${{ github.run_number }} (${{ github.sha }}). Sign with your certificate before installing."
           make_latest: true
+          draft: false
+          prerelease: false
+          fail_on_unmatched_files: true
           files: XboxCloud-unsigned.ipa
