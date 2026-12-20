@@ -16,7 +16,7 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Create project files and Xbox 4K-style icon
+      - name: Create project files and app icon set
         run: |
           mkdir -p Sources/Assets.xcassets/AppIcon.appiconset
 
@@ -46,82 +46,47 @@ jobs:
           }
           EOF
 
-          python3 - << 'PYEOF'
-          import math, struct, zlib
+          # Optional: drop your own 1024x1024 PNG at assets/icon-1024.png in the repo to override this fallback
+          if [ -f assets/icon-1024.png ]; then
+            cp assets/icon-1024.png Sources/Assets.xcassets/AppIcon.appiconset/icon-1024.png
+          else
+            python3 - << 'PYEOF'
+            import math, struct, zlib
 
-          W, H = 1024, 1024
-          pixels = bytearray(W * H * 4)
-          cx, cy = W * 0.5, H * 0.5
+            W, H = 1024, 1024
+            pixels = bytearray(W * H * 4)
+            cx, cy = W * 0.5, H * 0.5
 
-          def set_px(x, y, r, g, b, a=255):
-              if 0 <= x < W and 0 <= y < H:
-                  idx = (y * W + x) * 4
-                  pixels[idx] = max(0, min(255, int(r)))
-                  pixels[idx+1] = max(0, min(255, int(g)))
-                  pixels[idx+2] = max(0, min(255, int(b)))
-                  pixels[idx+3] = max(0, min(255, int(a)))
+            def set_px(x, y, r, g, b, a=255):
+                if 0 <= x < W and 0 <= y < H:
+                    idx = (y * W + x) * 4
+                    pixels[idx] = max(0, min(255, int(r)))
+                    pixels[idx+1] = max(0, min(255, int(g)))
+                    pixels[idx+2] = max(0, min(255, int(b)))
+                    pixels[idx+3] = max(0, min(255, int(a)))
 
-          # Matte black background + subtle emerald radial glow
-          for y in range(H):
-              for x in range(W):
-                  dx = (x - cx) / cx
-                  dy = (y - cy) / cy
-                  dist = math.hypot(dx, dy)
-                  glow = max(0.0, 1.0 - dist * 1.1) ** 2.2
-                  r = 6 + glow * 16
-                  g = 8 + glow * 145
-                  b = 7 + glow * 16
-                  set_px(x, y, r, g, b, 255)
+            for y in range(H):
+                for x in range(W):
+                    d = math.hypot((x - cx) / cx, (y - cy) / cy)
+                    glow = max(0.0, 1.0 - d * 1.1) ** 2
+                    set_px(x, y, 8 + glow * 18, 12 + glow * 160, 10 + glow * 28, 255)
 
-          # Crisp Xbox-green sphere (glossy 4K shading)
-          sphere_r = 340.0
-          for y in range(int(cy - sphere_r), int(cy + sphere_r)):
-              for x in range(int(cx - sphere_r), int(cx + sphere_r)):
-                  dx = x - cx
-                  dy = y - cy
-                  d = math.hypot(dx, dy)
-                  if d <= sphere_r:
-                      # Normalized lighting from top-left
-                      nx = dx / sphere_r
-                      ny = dy / sphere_r
-                      nz = math.sqrt(max(0.0, 1.0 - nx*nx - ny*ny))
-                      light = max(0.0, -0.35*nx - 0.55*ny + 0.75*nz)
-                      spec = max(0.0, -0.25*nx - 0.55*ny + 0.8*nz) ** 18
+            def png_chunk(tag, data):
+                crc = zlib.crc32(tag + data) & 0xFFFFFFFF
+                return struct.pack("!I", len(data)) + tag + data + struct.pack("!I", crc)
 
-                      # Base Xbox green (#107C10) with glossy highlight
-                      r = 12 + light * 28 + spec * 190
-                      g = 85 + light * 120 + spec * 165
-                      b = 12 + light * 24 + spec * 190
-                      set_px(x, y, r, g, b, 255)
+            raw = bytearray()
+            stride = W * 4
+            for y in range(H):
+                raw.append(0)
+                raw.extend(pixels[y*stride:(y+1)*stride])
 
-          # Dark stylized X slash across the sphere
-          for y in range(int(cy - sphere_r), int(cy + sphere_r)):
-              for x in range(int(cx - sphere_r), int(cx + sphere_r)):
-                  dx = x - cx
-                  dy = y - cy
-                  if math.hypot(dx, dy) <= sphere_r * 0.94:
-                      # Curved X arms
-                      t1 = abs(dy - (0.0008 * dx * dx - 140) - (dx * 0.82))
-                      t2 = abs(dy - (0.0008 * dx * dx - 140) + (dx * 0.82))
-                      width = 48 + max(0, (abs(dx) / sphere_r)) * 28
-                      if (t1 < width or t2 < width) and dy > -260:
-                          set_px(x, y, 10, 14, 10, 255)
-
-          def png_chunk(tag, data):
-              crc = zlib.crc32(tag + data) & 0xFFFFFFFF
-              return struct.pack("!I", len(data)) + tag + data + struct.pack("!I", crc)
-
-          raw = bytearray()
-          stride = W * 4
-          for y in range(H):
-              raw.append(0)
-              raw.extend(pixels[y*stride:(y+1)*stride])
-
-          ihdr = struct.pack("!IIBBBBB", W, H, 8, 6, 0, 0, 0)
-          png = b"\x89PNG\r\n\x1a\n" + png_chunk(b"IHDR", ihdr) + png_chunk(b"IDAT", zlib.compress(bytes(raw), 6)) + png_chunk(b"IEND", b"")
-          with open("Sources/Assets.xcassets/AppIcon.appiconset/icon-1024.png", "wb") as f:
-              f.write(png)
-          PYEOF
+            ihdr = struct.pack("!IIBBBBB", W, H, 8, 6, 0, 0, 0)
+            png = b"\x89PNG\r\n\x1a\n" + png_chunk(b"IHDR", ihdr) + png_chunk(b"IDAT", zlib.compress(bytes(raw), 6)) + png_chunk(b"IEND", b"")
+            with open("Sources/Assets.xcassets/AppIcon.appiconset/icon-1024.png", "wb") as f:
+                f.write(png)
+            PYEOF
+          fi
 
           cat << 'EOF' > project.yml
           name: XboxCloud
@@ -141,8 +106,8 @@ jobs:
                 base:
                   PRODUCT_BUNDLE_IDENTIFIER: com.amrhub.xboxcloud
                   ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
-                  MARKETING_VERSION: "2.0"
-                  CURRENT_PROJECT_VERSION: "4"
+                  MARKETING_VERSION: "2.1"
+                  CURRENT_PROJECT_VERSION: "5"
                   CODE_SIGNING_ALLOWED: "NO"
                   CODE_SIGNING_IDENTITY: ""
                   CODE_SIGNING_REQUIRED: "NO"
@@ -162,9 +127,9 @@ jobs:
               <key>CFBundleIdentifier</key>
               <string>$(PRODUCT_BUNDLE_IDENTIFIER)</string>
               <key>CFBundleVersion</key>
-              <string>4</string>
+              <string>5</string>
               <key>CFBundleShortVersionString</key>
-              <string>2.0</string>
+              <string>2.1</string>
               <key>CFBundlePackageType</key>
               <string>APPL</string>
               <key>CFBundleExecutable</key>
@@ -220,7 +185,6 @@ jobs:
                           .id(reloadToken)
                           .ignoresSafeArea()
 
-                      // Minimal floating menu button in top-right corner
                       VStack(alignment: .trailing, spacing: 8) {
                           Button(action: {
                               withAnimation(.easeInOut(duration: 0.15)) {
@@ -285,29 +249,32 @@ jobs:
 
               func makeUIView(context: Context) -> WKWebView {
                   let config = WKWebViewConfiguration()
-                  // Keeps your Microsoft / Xbox account signed in permanently
                   config.websiteDataStore = .default()
                   config.allowsInlineMediaPlayback = true
                   config.mediaTypesRequiringUserActionForPlayback = []
                   config.allowsPictureInPictureMediaPlayback = false
 
-                  let fullScreenJS = """
+                  let bypassPromptJS = """
                   (function() {
-                    var meta = document.querySelector('meta[name="viewport"]');
-                    if (!meta) {
-                      meta = document.createElement('meta');
-                      meta.name = 'viewport';
-                      document.head.appendChild(meta);
-                    }
-                    meta.content = 'width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover';
-                    document.documentElement.style.webkitUserSelect = 'none';
+                    try {
+                      Object.defineProperty(navigator, 'standalone', { get: () => true });
+                    } catch (e) {}
+                    const hidePrompt = () => {
+                      document.querySelectorAll('button, [role="button"], div').forEach(el => {
+                        const t = (el.innerText || '').toLowerCase();
+                        if (t.includes('add to home screen to play') && el.offsetHeight > 180) {
+                          el.style.display = 'none';
+                        }
+                      });
+                    };
+                    new MutationObserver(hidePrompt).observe(document.documentElement, { childList: true, subtree: true });
+                    window.addEventListener('DOMContentLoaded', hidePrompt);
                   })();
                   """
-                  let script = WKUserScript(source: fullScreenJS, injectionTime: .atDocumentEnd, forMainFrameOnly: false)
+                  let script = WKUserScript(source: bypassPromptJS, injectionTime: .atDocumentStart, forMainFrameOnly: false)
                   config.userContentController.addUserScript(script)
 
                   let webView = WKWebView(frame: .zero, configuration: config)
-                  // PC Mode (Desktop Safari) on by default so it runs full web cloud gaming
                   if desktopMode {
                       webView.customUserAgent = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Safari/605.1.15"
                   } else {
@@ -339,7 +306,6 @@ jobs:
 
               class Coordinator: NSObject, WKNavigationDelegate {
                   func webView(_ webView: WKWebView, decidePolicyFor navigationAction: WKNavigationAction, decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {
-                      // Keeps Microsoft login popups inside the app
                       if navigationAction.targetFrame == nil, let url = navigationAction.request.url {
                           webView.load(URLRequest(url: url))
                           decisionHandler(.cancel)
