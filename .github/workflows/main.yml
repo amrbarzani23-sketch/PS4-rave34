@@ -123,8 +123,8 @@ jobs:
                 base:
                   PRODUCT_BUNDLE_IDENTIFIER: com.amrhub.cloudgaming
                   ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
-                  MARKETING_VERSION: "1.0"
-                  CURRENT_PROJECT_VERSION: "1"
+                  MARKETING_VERSION: "1.1"
+                  CURRENT_PROJECT_VERSION: "2"
                   CODE_SIGNING_ALLOWED: "NO"
                   CODE_SIGNING_IDENTITY: ""
                   CODE_SIGNING_REQUIRED: "NO"
@@ -144,9 +144,9 @@ jobs:
               <key>CFBundleIdentifier</key>
               <string>$(PRODUCT_BUNDLE_IDENTIFIER)</string>
               <key>CFBundleVersion</key>
-              <string>1</string>
+              <string>2</string>
               <key>CFBundleShortVersionString</key>
-              <string>1.0</string>
+              <string>1.1</string>
               <key>CFBundlePackageType</key>
               <string>APPL</string>
               <key>CFBundleExecutable</key>
@@ -195,87 +195,206 @@ jobs:
               @State private var customURLText = "https://www.xbox.com/play"
               @State private var reloadToken = UUID()
               @State private var selectedRegion = "Auto"
+              @State private var desktopMode = false
+              @State private var sessionSeconds = 0
+              @State private var timerRunning = true
 
               private let regions = ["Auto", "West Europe", "East US", "US West", "Japan East", "Brazil South"]
+              private let sessionTimer = Timer.publish(every: 1, on: .main, in: .common).autoconnect()
+
+              var formattedTime: String {
+                  let h = sessionSeconds / 3600
+                  let m = (sessionSeconds % 3600) / 60
+                  let s = sessionSeconds % 60
+                  return String(format: "%02d:%02d:%02d", h, m, s)
+              }
 
               var body: some View {
                   ZStack(alignment: .topTrailing) {
-                      CloudWebView(url: currentURL, reloadToken: reloadToken, regionHint: selectedRegion)
-                          .id(reloadToken)
-                          .ignoresSafeArea()
+                      CloudWebView(
+                          url: currentURL,
+                          regionHint: selectedRegion,
+                          desktopMode: desktopMode
+                      )
+                      .id(reloadToken)
+                      .ignoresSafeArea()
 
-                      Button(action: { showMenu.toggle() }) {
-                          Image(systemName: "slider.horizontal.3")
-                              .font(.system(size: 16, weight: .semibold))
-                              .foregroundColor(.white)
-                              .padding(10)
-                              .background(Color.black.opacity(0.65))
-                              .clipShape(Circle())
-                      }
-                      .padding(.top, 12)
-                      .padding(.trailing, 14)
-
+                      // Tap outside to close menu
                       if showMenu {
-                          VStack(alignment: .leading, spacing: 10) {
-                              HStack {
-                                  Text("CloudHub")
-                                      .font(.headline)
-                                      .foregroundColor(.white)
-                                  Spacer()
-                                  Button("Reload") {
-                                      reloadToken = UUID()
+                          Color.black.opacity(0.35)
+                              .ignoresSafeArea()
+                              .onTapGesture {
+                                  withAnimation(.easeInOut(duration: 0.2)) {
                                       showMenu = false
                                   }
-                                  .font(.caption)
                               }
-
-                              Button("Xbox Cloud Gaming") {
-                                  currentURL = URL(string: "https://www.xbox.com/play")!
-                                  reloadToken = UUID()
-                                  showMenu = false
-                              }
-                              Button("GeForce NOW") {
-                                  currentURL = URL(string: "https://play.geforcenow.com")!
-                                  reloadToken = UUID()
-                                  showMenu = false
-                              }
-                              Button("Better xCloud Web") {
-                                  currentURL = URL(string: "https://better-xcloud.github.io")!
-                                  reloadToken = UUID()
-                                  showMenu = false
-                              }
-
-                              Picker("Region Tag", selection: $selectedRegion) {
-                                  ForEach(regions, id: \.self) { r in
-                                      Text(r).tag(r)
-                                  }
-                              }
-                              .pickerStyle(.menu)
-
-                              Divider().background(Color.gray)
-
-                              TextField("https://...", text: $customURLText)
-                                  .textFieldStyle(.roundedBorder)
-                                  .autocapitalization(.none)
-                                  .disableAutocorrection(true)
-
-                              Button("Go") {
-                                  if let valid = URL(string: customURLText) {
-                                      currentURL = valid
-                                      reloadToken = UUID()
-                                  }
-                                  showMenu = false
-                              }
-                          }
-                          .padding()
-                          .frame(width: 250)
-                          .background(Color(white: 0.1).opacity(0.95))
-                          .cornerRadius(14)
-                          .padding(.top, 56)
-                          .padding(.trailing, 14)
                       }
+
+                      // Open / Close Menu Button
+                      VStack(alignment: .trailing, spacing: 10) {
+                          Button(action: {
+                              withAnimation(.easeInOut(duration: 0.2)) {
+                                  showMenu.toggle()
+                              }
+                          }) {
+                              Image(systemName: showMenu ? "xmark" : "slider.horizontal.3")
+                                  .font(.system(size: 16, weight: .bold))
+                                  .foregroundColor(.white)
+                                  .padding(11)
+                                  .background(Color.black.opacity(0.75))
+                                  .overlay(
+                                      Circle().stroke(Color.cyan.opacity(0.7), lineWidth: 1.2)
+                                  )
+                                  .clipShape(Circle())
+                          }
+
+                          if showMenu {
+                              ScrollView {
+                                  VStack(alignment: .leading, spacing: 12) {
+                                      HStack {
+                                          Text("CloudHub")
+                                              .font(.headline)
+                                              .foregroundColor(.cyan)
+                                          Spacer()
+                                          Text(formattedTime)
+                                              .font(.system(size: 12, design: .monospaced))
+                                              .foregroundColor(.green)
+                                      }
+
+                                      HStack(spacing: 8) {
+                                          Button(timerRunning ? "Pause Timer" : "Resume") {
+                                              timerRunning.toggle()
+                                          }
+                                          .font(.caption)
+                                          .padding(.horizontal, 10)
+                                          .padding(.vertical, 6)
+                                          .background(Color.white.opacity(0.12))
+                                          .cornerRadius(8)
+
+                                          Button("Reset") {
+                                              sessionSeconds = 0
+                                          }
+                                          .font(.caption)
+                                          .padding(.horizontal, 10)
+                                          .padding(.vertical, 6)
+                                          .background(Color.white.opacity(0.12))
+                                          .cornerRadius(8)
+
+                                          Spacer()
+
+                                          Button("Reload") {
+                                              reloadToken = UUID()
+                                              showMenu = false
+                                          }
+                                          .font(.caption)
+                                          .padding(.horizontal, 10)
+                                          .padding(.vertical, 6)
+                                          .background(Color.cyan.opacity(0.25))
+                                          .cornerRadius(8)
+                                      }
+
+                                      Divider().background(Color.gray.opacity(0.5))
+
+                                      Group {
+                                          menuButton("Xbox Cloud Gaming", url: "https://www.xbox.com/play")
+                                          menuButton("Game Pass Ultimate", url: "https://www.xbox.com/xbox-game-pass")
+                                          menuButton("GeForce NOW", url: "https://play.geforcenow.com")
+                                          menuButton("Better xCloud Web", url: "https://better-xcloud.github.io")
+                                      }
+
+                                      Divider().background(Color.gray.opacity(0.5))
+
+                                      Toggle("Desktop Mode UA", isOn: $desktopMode)
+                                          .font(.caption)
+                                          .foregroundColor(.white)
+                                          .onChange(of: desktopMode) { _ in
+                                              reloadToken = UUID()
+                                          }
+
+                                      HStack {
+                                          Text("Region Tag")
+                                              .font(.caption)
+                                              .foregroundColor(.white)
+                                          Spacer()
+                                          Picker("Region", selection: $selectedRegion) {
+                                              ForEach(regions, id: \.self) { r in
+                                                  Text(r).tag(r)
+                                              }
+                                          }
+                                          .pickerStyle(.menu)
+                                      }
+
+                                      Divider().background(Color.gray.opacity(0.5))
+
+                                      TextField("https://...", text: $customURLText)
+                                          .textFieldStyle(.roundedBorder)
+                                          .font(.caption)
+                                          .autocapitalization(.none)
+                                          .disableAutocorrection(true)
+
+                                      Button(action: {
+                                          let trimmed = customURLText.trimmingCharacters(in: .whitespacesAndNewlines)
+                                          if let valid = URL(string: trimmed) {
+                                              currentURL = valid
+                                              reloadToken = UUID()
+                                          }
+                                          showMenu = false
+                                      }) {
+                                          Text("Open URL")
+                                              .font(.caption.bold())
+                                              .frame(maxWidth: .infinity)
+                                              .padding(.vertical, 8)
+                                              .background(Color.cyan.opacity(0.3))
+                                              .foregroundColor(.white)
+                                              .cornerRadius(8)
+                                      }
+                                  }
+                                  .padding(14)
+                              }
+                              .frame(width: 265)
+                              .frame(maxHeight: 430)
+                              .background(Color(white: 0.08).opacity(0.96))
+                              .overlay(
+                                  RoundedRectangle(cornerRadius: 16)
+                                      .stroke(Color.cyan.opacity(0.4), lineWidth: 1)
+                              )
+                              .cornerRadius(16)
+                          }
+                      }
+                      .padding(.top, 14)
+                      .padding(.trailing, 14)
                   }
                   .applyHiddenSystemOverlays()
+                  .onReceive(sessionTimer) { _ in
+                      if timerRunning {
+                          sessionSeconds += 1
+                      }
+                  }
+              }
+
+              private func menuButton(_ title: String, url: String) -> some View {
+                  Button(action: {
+                      if let target = URL(string: url) {
+                          currentURL = target
+                          customURLText = url
+                          reloadToken = UUID()
+                      }
+                      showMenu = false
+                  }) {
+                      HStack {
+                          Text(title)
+                              .font(.subheadline)
+                              .foregroundColor(.white)
+                          Spacer()
+                          Image(systemName: "arrow.up.right")
+                              .font(.caption2)
+                              .foregroundColor(.cyan)
+                      }
+                      .padding(.vertical, 6)
+                      .padding(.horizontal, 10)
+                      .background(Color.white.opacity(0.08))
+                      .cornerRadius(8)
+                  }
               }
           }
 
@@ -292,8 +411,8 @@ jobs:
 
           struct CloudWebView: UIViewRepresentable {
               let url: URL
-              let reloadToken: UUID
               let regionHint: String
+              let desktopMode: Bool
 
               func makeUIView(context: Context) -> WKWebView {
                   let config = WKWebViewConfiguration()
@@ -320,7 +439,11 @@ jobs:
                   config.userContentController.addUserScript(userScript)
 
                   let webView = WKWebView(frame: .zero, configuration: config)
-                  webView.customUserAgent = "Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Mobile/15E148 Safari/604.1"
+                  if desktopMode {
+                      webView.customUserAgent = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Safari/605.1.15"
+                  } else {
+                      webView.customUserAgent = "Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Mobile/15E148 Safari/604.1"
+                  }
                   webView.isOpaque = false
                   webView.backgroundColor = .black
                   webView.scrollView.backgroundColor = .black
@@ -346,7 +469,7 @@ jobs:
               }
 
               class Coordinator: NSObject, WKNavigationDelegate {
-                  func webView(_ webView: WKView, decidePolicyFor navigationAction: WKNavigationAction, decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {
+                  func webView(_ webView: WKWebView, decidePolicyFor navigationAction: WKNavigationAction, decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {
                       if navigationAction.targetFrame == nil, let url = navigationAction.request.url {
                           webView.load(URLRequest(url: url))
                           decisionHandler(.cancel)
