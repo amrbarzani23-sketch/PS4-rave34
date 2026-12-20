@@ -16,8 +16,9 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Create project files and app icon set
+      - name: Create asset catalog and app icon
         run: |
+          set -e
           mkdir -p Sources/Assets.xcassets/AppIcon.appiconset
 
           cat << 'EOF' > Sources/Assets.xcassets/Contents.json
@@ -46,48 +47,50 @@ jobs:
           }
           EOF
 
-          # Optional: drop your own 1024x1024 PNG at assets/icon-1024.png in the repo to override this fallback
           if [ -f assets/icon-1024.png ]; then
             cp assets/icon-1024.png Sources/Assets.xcassets/AppIcon.appiconset/icon-1024.png
           else
             python3 - << 'PYEOF'
-            import math, struct, zlib
+          import math, struct, zlib
 
-            W, H = 1024, 1024
-            pixels = bytearray(W * H * 4)
-            cx, cy = W * 0.5, H * 0.5
+          W, H = 1024, 1024
+          pixels = bytearray(W * H * 4)
+          cx, cy = W * 0.5, H * 0.5
 
-            def set_px(x, y, r, g, b, a=255):
-                if 0 <= x < W and 0 <= y < H:
-                    idx = (y * W + x) * 4
-                    pixels[idx] = max(0, min(255, int(r)))
-                    pixels[idx+1] = max(0, min(255, int(g)))
-                    pixels[idx+2] = max(0, min(255, int(b)))
-                    pixels[idx+3] = max(0, min(255, int(a)))
+          def set_px(x, y, r, g, b, a=255):
+              if 0 <= x < W and 0 <= y < H:
+                  idx = (y * W + x) * 4
+                  pixels[idx] = max(0, min(255, int(r)))
+                  pixels[idx+1] = max(0, min(255, int(g)))
+                  pixels[idx+2] = max(0, min(255, int(b)))
+                  pixels[idx+3] = max(0, min(255, int(a)))
 
-            for y in range(H):
-                for x in range(W):
-                    d = math.hypot((x - cx) / cx, (y - cy) / cy)
-                    glow = max(0.0, 1.0 - d * 1.1) ** 2
-                    set_px(x, y, 8 + glow * 18, 12 + glow * 160, 10 + glow * 28, 255)
+          for y in range(H):
+              for x in range(W):
+                  d = math.hypot((x - cx) / cx, (y - cy) / cy)
+                  glow = max(0.0, 1.0 - d * 1.1) ** 2
+                  set_px(x, y, 8 + glow * 18, 12 + glow * 160, 10 + glow * 28, 255)
 
-            def png_chunk(tag, data):
-                crc = zlib.crc32(tag + data) & 0xFFFFFFFF
-                return struct.pack("!I", len(data)) + tag + data + struct.pack("!I", crc)
+          def png_chunk(tag, data):
+              crc = zlib.crc32(tag + data) & 0xFFFFFFFF
+              return struct.pack("!I", len(data)) + tag + data + struct.pack("!I", crc)
 
-            raw = bytearray()
-            stride = W * 4
-            for y in range(H):
-                raw.append(0)
-                raw.extend(pixels[y*stride:(y+1)*stride])
+          raw = bytearray()
+          stride = W * 4
+          for y in range(H):
+              raw.append(0)
+              raw.extend(pixels[y*stride:(y+1)*stride])
 
-            ihdr = struct.pack("!IIBBBBB", W, H, 8, 6, 0, 0, 0)
-            png = b"\x89PNG\r\n\x1a\n" + png_chunk(b"IHDR", ihdr) + png_chunk(b"IDAT", zlib.compress(bytes(raw), 6)) + png_chunk(b"IEND", b"")
-            with open("Sources/Assets.xcassets/AppIcon.appiconset/icon-1024.png", "wb") as f:
-                f.write(png)
-            PYEOF
+          ihdr = struct.pack("!IIBBBBB", W, H, 8, 6, 0, 0, 0)
+          png = b"\x89PNG\r\n\x1a\n" + png_chunk(b"IHDR", ihdr) + png_chunk(b"IDAT", zlib.compress(bytes(raw), 6)) + png_chunk(b"IEND", b"")
+          with open("Sources/Assets.xcassets/AppIcon.appiconset/icon-1024.png", "wb") as f:
+              f.write(png)
+          PYEOF
           fi
 
+      - name: Create project.yml and Info.plist
+        run: |
+          set -e
           cat << 'EOF' > project.yml
           name: XboxCloud
           options:
@@ -106,8 +109,8 @@ jobs:
                 base:
                   PRODUCT_BUNDLE_IDENTIFIER: com.amrhub.xboxcloud
                   ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
-                  MARKETING_VERSION: "2.1"
-                  CURRENT_PROJECT_VERSION: "5"
+                  MARKETING_VERSION: "2.2"
+                  CURRENT_PROJECT_VERSION: "6"
                   CODE_SIGNING_ALLOWED: "NO"
                   CODE_SIGNING_IDENTITY: ""
                   CODE_SIGNING_REQUIRED: "NO"
@@ -127,9 +130,9 @@ jobs:
               <key>CFBundleIdentifier</key>
               <string>$(PRODUCT_BUNDLE_IDENTIFIER)</string>
               <key>CFBundleVersion</key>
-              <string>5</string>
+              <string>6</string>
               <key>CFBundleShortVersionString</key>
-              <string>2.1</string>
+              <string>2.2</string>
               <key>CFBundlePackageType</key>
               <string>APPL</string>
               <key>CFBundleExecutable</key>
@@ -157,6 +160,9 @@ jobs:
           </plist>
           EOF
 
+      - name: Create App.swift
+        run: |
+          set -e
           cat << 'EOF' > Sources/App.swift
           import SwiftUI
           import WebKit
@@ -177,7 +183,7 @@ jobs:
               @State private var showControls = false
               @State private var desktopMode = true
 
-              private let cloudURL = URL(string: "https://www.xbox.com/play")!
+              private let cloudURL = URL(string: "https://www.xbox.com/en-US/play")!
 
               var body: some View {
                   ZStack(alignment: .topTrailing) {
@@ -201,7 +207,7 @@ jobs:
 
                           if showControls {
                               VStack(alignment: .leading, spacing: 10) {
-                                  Text("Xbox Cloud")
+                                  Text("Xbox Cloud (en-US)")
                                       .font(.caption.bold())
                                       .foregroundColor(Color(red: 0.15, green: 0.85, blue: 0.25))
 
@@ -220,7 +226,7 @@ jobs:
                                       }
                               }
                               .padding(12)
-                              .frame(width: 170)
+                              .frame(width: 180)
                               .background(Color(white: 0.08).opacity(0.92))
                               .cornerRadius(12)
                           }
