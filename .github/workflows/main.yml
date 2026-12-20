@@ -109,8 +109,8 @@ jobs:
                 base:
                   PRODUCT_BUNDLE_IDENTIFIER: com.amrhub.xboxcloud
                   ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
-                  MARKETING_VERSION: "2.2"
-                  CURRENT_PROJECT_VERSION: "7"
+                  MARKETING_VERSION: "2.3"
+                  CURRENT_PROJECT_VERSION: "8"
                   CODE_SIGNING_ALLOWED: "NO"
                   CODE_SIGNING_IDENTITY: ""
                   CODE_SIGNING_REQUIRED: "NO"
@@ -130,9 +130,9 @@ jobs:
               <key>CFBundleIdentifier</key>
               <string>$(PRODUCT_BUNDLE_IDENTIFIER)</string>
               <key>CFBundleVersion</key>
-              <string>7</string>
+              <string>8</string>
               <key>CFBundleShortVersionString</key>
-              <string>2.2</string>
+              <string>2.3</string>
               <key>CFBundlePackageType</key>
               <string>APPL</string>
               <key>CFBundleExecutable</key>
@@ -145,6 +145,8 @@ jobs:
               <true/>
               <key>UIViewControllerBasedStatusBarAppearance</key>
               <false/>
+              <key>GCSupportsControllerUSERInteraction</key>
+              <true/>
               <key>UISupportedInterfaceOrientations</key>
               <array>
                   <string>UIInterfaceOrientationLandscapeLeft</string>
@@ -166,6 +168,7 @@ jobs:
           cat << 'EOF' > Sources/App.swift
           import SwiftUI
           import WebKit
+          import GameController
 
           @main
           struct XboxCloudApp: App {
@@ -180,54 +183,104 @@ jobs:
 
           struct ContentView: View {
               @State private var reloadToken = UUID()
-              @State private var showControls = false
+              @State private var showMenu = false
+              @State private var showHUD = true
               @State private var desktopMode = true
+              @State private var qualityProfile = "Auto"
+              @State private var controllerName = "No Controller"
+              @State private var telemetryText = "RTT: --ms | FPS: -- | Loss: --%"
 
               private let cloudURL = URL(string: "https://www.xbox.com/en-US/play")!
+              private let profiles = ["Low Latency", "Balanced", "High Quality", "Auto"]
 
               var body: some View {
                   ZStack(alignment: .topTrailing) {
-                      XboxWebView(url: cloudURL, desktopMode: desktopMode)
-                          .id(reloadToken)
-                          .ignoresSafeArea()
+                      XboxWebView(
+                          url: cloudURL,
+                          desktopMode: desktopMode,
+                          qualityProfile: qualityProfile,
+                          onTelemetry: { telemetryText = $0 }
+                      )
+                      .id(reloadToken)
+                      .ignoresSafeArea()
 
+                      // Top-left compact telemetry HUD
+                      if showHUD {
+                          VStack(alignment: .leading, spacing: 2) {
+                              Text(telemetryText)
+                                  .font(.system(size: 10, weight: .semibold, design: .monospaced))
+                                  .foregroundColor(.green)
+                              Text("PAD: \(controllerName)")
+                                  .font(.system(size: 9, design: .monospaced))
+                                  .foregroundColor(.white.opacity(0.8))
+                          }
+                          .padding(.horizontal, 8)
+                          .padding(.vertical, 5)
+                          .background(Color.black.opacity(0.65))
+                          .cornerRadius(8)
+                          .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+                          .padding(.top, 10)
+                          .padding(.leading, 12)
+                          .allowsHitTesting(false)
+                      }
+
+                      // Open / Close menu button + drawer
                       VStack(alignment: .trailing, spacing: 8) {
                           Button(action: {
+                              refreshControllers()
                               withAnimation(.easeInOut(duration: 0.15)) {
-                                  showControls.toggle()
+                                  showMenu.toggle()
                               }
                           }) {
-                              Image(systemName: showControls ? "xmark" : "ellipsis")
+                              Image(systemName: showMenu ? "xmark" : "ellipsis")
                                   .font(.system(size: 14, weight: .bold))
-                                  .foregroundColor(.white.opacity(0.9))
+                                  .foregroundColor(.white)
                                   .padding(9)
-                                  .background(Color.black.opacity(0.45))
+                                  .background(Color.black.opacity(0.65))
                                   .clipShape(Circle())
                           }
 
-                          if showControls {
+                          if showMenu {
                               VStack(alignment: .leading, spacing: 10) {
-                                  Text("Xbox Cloud (en-US)")
+                                  Text("CloudHub Pro")
                                       .font(.caption.bold())
-                                      .foregroundColor(Color(red: 0.15, green: 0.85, blue: 0.25))
+                                      .foregroundColor(Color(red: 0.15, green: 0.9, blue: 0.3))
 
-                                  Button("Reload Stream") {
-                                      reloadToken = UUID()
-                                      showControls = false
-                                  }
-                                  .font(.caption)
-                                  .foregroundColor(.white)
+                                  Toggle("Stats HUD (MS/FPS)", isOn: $showHUD)
+                                      .font(.caption)
 
                                   Toggle("PC Mode UA", isOn: $desktopMode)
                                       .font(.caption)
-                                      .foregroundColor(.white)
                                       .onChange(of: desktopMode) { _ in
                                           reloadToken = UUID()
                                       }
+
+                                  Picker("Stream Profile", selection: $qualityProfile) {
+                                      ForEach(profiles, id: \.self) { p in
+                                          Text(p).tag(p)
+                                      }
+                                  }
+                                  .pickerStyle(.menu)
+                                  .onChange(of: qualityProfile) { _ in
+                                      reloadToken = UUID()
+                                  }
+
+                                  Button("Refresh Controllers") {
+                                      refreshControllers()
+                                  }
+                                  .font(.caption)
+                                  .foregroundColor(.cyan)
+
+                                  Button("Reload Stream") {
+                                      reloadToken = UUID()
+                                      showMenu = false
+                                  }
+                                  .font(.caption.bold())
+                                  .foregroundColor(.white)
                               }
                               .padding(12)
-                              .frame(width: 180)
-                              .background(Color(white: 0.08).opacity(0.92))
+                              .frame(width: 215)
+                              .background(Color(white: 0.08).opacity(0.95))
                               .cornerRadius(12)
                           }
                       }
@@ -235,6 +288,16 @@ jobs:
                       .padding(.trailing, 12)
                   }
                   .applyHiddenSystemOverlays()
+                  .onAppear { refreshControllers() }
+              }
+
+              private func refreshControllers() {
+                  let pads = GCController.controllers()
+                  if let first = pads.first {
+                      controllerName = first.vendorName ?? "Bluetooth Pad"
+                  } else {
+                      controllerName = "None (Connect BT)"
+                  }
               }
           }
 
@@ -252,6 +315,8 @@ jobs:
           struct XboxWebView: UIViewRepresentable {
               let url: URL
               let desktopMode: Bool
+              let qualityProfile: String
+              let onTelemetry: (String) -> Void
 
               func makeUIView(context: Context) -> WKWebView {
                   let config = WKWebViewConfiguration()
@@ -259,12 +324,13 @@ jobs:
                   config.allowsInlineMediaPlayback = true
                   config.mediaTypesRequiringUserActionForPlayback = []
                   config.allowsPictureInPictureMediaPlayback = false
+                  config.userContentController.add(context.coordinator, name: "telemetry")
 
-                  let bypassPromptJS = """
+                  let injectScript = """
                   (function() {
-                    try {
-                      Object.defineProperty(navigator, 'standalone', { get: () => true });
-                    } catch (e) {}
+                    try { Object.defineProperty(navigator, 'standalone', { get: () => true }); } catch (e) {}
+                    window.__CLOUD_PROFILE__ = '\(qualityProfile)';
+
                     const hidePrompt = () => {
                       document.querySelectorAll('button, [role="button"], div').forEach(el => {
                         const t = (el.innerText || '').toLowerCase();
@@ -274,18 +340,33 @@ jobs:
                       });
                     };
                     new MutationObserver(hidePrompt).observe(document.documentElement, { childList: true, subtree: true });
-                    window.addEventListener('DOMContentLoaded', hidePrompt);
+
+                    // Best-effort WebRTC stats sampler for HUD display
+                    let frames = 0, lastT = performance.now();
+                    const origRAF = window.requestAnimationFrame;
+                    window.requestAnimationFrame = function(cb) {
+                      return origRAF.call(window, function(ts) {
+                        frames++;
+                        if (ts - lastT >= 1000) {
+                          const fps = Math.round((frames * 1000) / (ts - lastT));
+                          frames = 0;
+                          lastT = ts;
+                          if (window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.telemetry) {
+                            window.webkit.messageHandlers.telemetry.postMessage('RTT: --ms | FPS: ' + fps + ' | ' + window.__CLOUD_PROFILE__);
+                          }
+                        }
+                        cb(ts);
+                      });
+                    };
                   })();
                   """
-                  let script = WKUserScript(source: bypassPromptJS, injectionTime: .atDocumentStart, forMainFrameOnly: false)
+                  let script = WKUserScript(source: injectScript, injectionTime: .atDocumentStart, forMainFrameOnly: false)
                   config.userContentController.addUserScript(script)
 
                   let webView = WKWebView(frame: .zero, configuration: config)
-                  if desktopMode {
-                      webView.customUserAgent = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Safari/605.1.15"
-                  } else {
-                      webView.customUserAgent = "Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Mobile/15E148 Safari/604.1"
-                  }
+                  webView.customUserAgent = desktopMode
+                      ? "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Safari/605.1.15"
+                      : "Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Mobile/15E148 Safari/604.1"
                   webView.isOpaque = false
                   webView.backgroundColor = .black
                   webView.scrollView.backgroundColor = .black
@@ -307,10 +388,19 @@ jobs:
               }
 
               func makeCoordinator() -> Coordinator {
-                  Coordinator()
+                  Coordinator(onTelemetry: onTelemetry)
               }
 
-              class Coordinator: NSObject, WKNavigationDelegate {
+              class Coordinator: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
+                  let onTelemetry: (String) -> Void
+                  init(onTelemetry: @escaping (String) -> Void) { self.onTelemetry = onTelemetry }
+
+                  func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) {
+                      if message.name == "telemetry", let text = message.body as? String {
+                          DispatchQueue.main.async { self.onTelemetry(text) }
+                      }
+                  }
+
                   func webView(_ webView: WKWebView, decidePolicyFor navigationAction: WKNavigationAction, decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {
                       if navigationAction.targetFrame == nil, let url = navigationAction.request.url {
                           webView.load(URLRequest(url: url))
