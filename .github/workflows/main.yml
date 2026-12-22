@@ -1,4 +1,4 @@
-name: Build PS5 Emulator PS4 (Release)
+name: Build PS5 Emulator PS4 (PKG Only)
 
 on:
   workflow_dispatch:
@@ -8,7 +8,7 @@ on:
         required: true
         default: v1.0.0
       target_url:
-        description: Launcher target URL
+        description: Target URL
         required: true
         default: https://www.gamesemu.cv/
 
@@ -16,7 +16,7 @@ permissions:
   contents: write
 
 jobs:
-  build-ps4-release:
+  build-pkg:
     runs-on: ubuntu-latest
     env:
       DOTNET_SYSTEM_GLOBALIZATION_INVARIANT: "1"
@@ -32,7 +32,7 @@ jobs:
           set -e
           sudo dpkg --add-architecture i386
           sudo apt-get update
-          sudo apt-get install -y clang lld python3 curl tar unzip zip libicu-dev libssl-dev ca-certificates wine64 wine32 xvfb
+          sudo apt-get install -y clang lld python3 curl tar unzip libicu-dev libssl-dev ca-certificates wine64 wine32 xvfb
 
       - name: Download OpenOrbis PS4 Toolchain & LibOrbisPkg
         run: |
@@ -60,150 +60,19 @@ jobs:
           echo "OO_INC=$OO_INC" >> $GITHUB_ENV
           echo "OO_LIB=$OO_LIB" >> $GITHUB_ENV
 
-          test -n "$LINK_SCRIPT" && test -n "$CRT1_OBJ"
-
-      - name: Prepare PS5 Icon & Launcher Assets
+      - name: Build URL-Only eboot.bin, param.sfo, and PKG
         run: |
           set -e
-          mkdir -p ps4_pkg/sce_sys ps4_pkg/assets
+          mkdir -p ps4_pkg/sce_sys ps4_pkg/sce_module out
+
           if [ -f "icon0.png" ]; then
             cp icon0.png ps4_pkg/sce_sys/icon0.png
           elif [ -f "ps4/icon0.png" ]; then
             cp ps4/icon0.png ps4_pkg/sce_sys/icon0.png
           else
-            python3 - <<'PY'
-          import struct, zlib, math
-          def make_icon(path, w=512, h=512):
-              def chunk(t, d): return struct.pack(">I", len(d)) + t + d + struct.pack(">I", zlib.crc32(t + d) & 0xffffffff)
-              raw = bytearray()
-              cx, cy = w // 2, h // 2
-              for y in range(h):
-                  raw.append(0)
-                  for x in range(w):
-                      dx, dy = abs(x - cx), abs(y - cy)
-                      d = math.sqrt((x - cx)**2 + (y - cy)**2)
-                      glow = max(0.0, 1.0 - d / 270.0)
-                      r, g, b = int(6 + glow * 26), int(14 + glow * 95), int(44 + glow * 205)
-                      if 148 < d < 164:
-                          r, g, b = 235, 245, 255
-                      elif dx < 58 and dy < 58 and (dx > 34 or dy > 34):
-                          r, g, b = 255, 255, 255
-                      raw.extend([min(255, r), min(255, g), min(255, b)])
-              png = b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", w, h, 8, 2, 0, 0, 0)) + chunk(b"IDAT", zlib.compress(raw)) + chunk(b"IEND", b"")
-              with open(path, "wb") as f:
-                  f.write(png)
-          make_icon("ps4_pkg/sce_sys/icon0.png")
-          PY
+            echo "ERROR: Put your 512x512 PS5 icon at icon0.png in the repo root."
+            exit 1
           fi
-
-          python3 - <<'PY'
-          target_url = "${{ inputs.target_url }}"
-          html = f"""<!DOCTYPE html>
-          <html lang="en">
-          <head>
-          <meta charset="UTF-8">
-          <meta name="viewport" content="width=device-width, initial-scale=1.0">
-          <title>PS5 Emulator PS4</title>
-          <style>
-            * {{ box-sizing: border-box; margin: 0; padding: 0; user-select: none; }}
-            body {{
-              background: radial-gradient(circle at 20% 20%, #0d2248, #030712 65%);
-              color: #fff; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
-              height: 100vh; overflow: hidden; display: flex; flex-direction: column;
-            }}
-            .hud {{ display: flex; justify-content: space-between; align-items: center; padding: 18px 34px; font-size: 16px; }}
-            .stats {{ display: flex; gap: 14px; background: rgba(0,0,0,0.5); padding: 6px 14px; border-radius: 20px; border: 1px solid rgba(255,255,255,0.18); font-weight: 700; font-size: 14px; }}
-            .tiles {{ display: flex; gap: 22px; padding: 30px 44px; align-items: center; overflow-x: auto; }}
-            .tile {{ width: 160px; height: 160px; border-radius: 24px; background: linear-gradient(145deg, #1b2a4a, #0b1324); border: 2px solid rgba(255,255,255,0.12); display: flex; align-items: center; justify-content: center; font-weight: 700; font-size: 16px; text-align: center; padding: 12px; cursor: pointer; }}
-            .tile.active {{ transform: scale(1.12); border-color: #60a5fa; box-shadow: 0 0 28px rgba(96,165,250,0.65); }}
-            #stage {{ flex: 1; margin: 0 44px 24px; border-radius: 18px; overflow: hidden; border: 1px solid rgba(255,255,255,0.14); background: #02050c; display: none; }}
-            #stage iframe {{ width: 100%; height: 100%; border: 0; }}
-            #menu, #accountModal {{ position: fixed; right: 26px; bottom: 26px; width: 310px; background: rgba(6,12,26,0.96); border: 1px solid #3b82f6; border-radius: 18px; padding: 16px; display: none; z-index: 20; }}
-            #accountModal {{ left: 50%; top: 50%; right: auto; bottom: auto; transform: translate(-50%,-50%); }}
-            #menu.open, #accountModal.open {{ display: block; }}
-            .btn {{ width: 100%; padding: 9px 12px; margin: 6px 0; border-radius: 10px; border: none; background: rgba(255,255,255,0.12); color: #fff; font-weight: 600; text-align: left; cursor: pointer; }}
-            .btn:hover {{ background: #2563eb; }}
-            input {{ width: 100%; padding: 9px 10px; margin: 6px 0; border-radius: 8px; border: 1px solid rgba(255,255,255,0.2); background: #0b1324; color: #fff; }}
-          </style>
-          </head>
-          <body>
-            <div class="hud">
-              <div><strong>PS5 Emulator PS4</strong> &nbsp;|&nbsp; <span id="profileBadge">Guest</span></div>
-              <div class="stats"><span id="fps">FPS: 60</span><span id="ms">MS: 16.0ms</span><span id="mode">Clean Smooth</span></div>
-            </div>
-            <div class="tiles" id="tiles">
-              <div class="tile active" data-action="launch">Launch Hub</div>
-              <div class="tile" data-action="account">Local Account</div>
-              <div class="tile" data-action="menu">PS4 Menu</div>
-              <div class="tile" data-action="home">Dashboard</div>
-            </div>
-            <div id="stage"><iframe id="hubFrame" sandbox="allow-scripts allow-same-origin allow-forms"></iframe></div>
-            <div id="accountModal">
-              <h3>Create / Switch Local Account</h3>
-              <input id="accName" placeholder="Username (saved locally)">
-              <input id="accTag" placeholder="Tag (e.g. AR-PS5)">
-              <button class="btn" onclick="saveAccount()">Save Account</button>
-              <button class="btn" onclick="closeAccount()">Close</button>
-            </div>
-            <div id="menu">
-              <h3>PS4 Quick Menu</h3>
-              <button class="btn" onclick="toggleStats()">Toggle FPS / MS</button>
-              <button class="btn" onclick="openAccount()">Account Manager</button>
-              <button class="btn" onclick="goHome()">Back to Dashboard</button>
-              <button class="btn" onclick="toggleMenu(false)">Close</button>
-            </div>
-            <script>
-              const TARGET_URL = {target_url!r};
-              window.open = function(url) {{ loadInFrame(url || TARGET_URL); return null; }};
-              const stage = document.getElementById("stage"), frame = document.getElementById("hubFrame"), tiles = Array.from(document.querySelectorAll(".tile"));
-              let idx = 0;
-              function loadInFrame(url) {{ stage.style.display = "block"; frame.src = url; }}
-              function goHome() {{ stage.style.display = "none"; toggleMenu(false); }}
-              function toggleMenu(f) {{ const m = document.getElementById("menu"); m.classList.toggle("open", typeof f === "boolean" ? f : !m.classList.contains("open")); }}
-              function openAccount() {{ toggleMenu(false); document.getElementById("accountModal").classList.add("open"); }}
-              function closeAccount() {{ document.getElementById("accountModal").classList.remove("open"); }}
-              function saveAccount() {{
-                const name = (document.getElementById("accName").value || "Player").trim();
-                const tag = (document.getElementById("accTag").value || "PS5").trim();
-                localStorage.setItem("ps5_local_acc", JSON.stringify({{ name, tag }}));
-                renderAccount(); closeAccount();
-              }}
-              function renderAccount() {{
-                try {{ const d = JSON.parse(localStorage.getItem("ps5_local_acc") || "null"); if (d) document.getElementById("profileBadge").textContent = d.name + " #" + d.tag; }} catch (_) {{}}
-              }}
-              function toggleStats() {{ const s = document.querySelector(".stats"); s.style.display = s.style.display === "none" ? "flex" : "none"; }}
-              function runAction(act) {{ if (act === "launch") loadInFrame(TARGET_URL); if (act === "account") openAccount(); if (act === "menu") toggleMenu(); if (act === "home") goHome(); }}
-              function setActive(i) {{ idx = (i + tiles.length) % tiles.length; tiles.forEach((t, n) => t.classList.toggle("active", n === idx)); }}
-              tiles.forEach((t, i) => t.onclick = () => {{ setActive(i); runAction(t.dataset.action); }});
-              window.addEventListener("keydown", (e) => {{
-                if (e.key === "ArrowRight") setActive(idx + 1);
-                if (e.key === "ArrowLeft") setActive(idx - 1);
-                if (e.key === "Enter") runAction(tiles[idx].dataset.action);
-                if (e.key === "m" || e.key === "M" || e.key === "Escape") toggleMenu();
-              }});
-              renderAccount();
-              let frames = 0, last = performance.now();
-              function tick(now) {{
-                frames++; const dt = now - last;
-                if (dt >= 500) {{
-                  document.getElementById("fps").textContent = "FPS: " + Math.round((frames * 1000) / dt);
-                  document.getElementById("ms").textContent = "MS: " + (dt / frames).toFixed(1) + "ms";
-                  frames = 0; last = now;
-                }}
-                requestAnimationFrame(tick);
-              }}
-              requestAnimationFrame(tick);
-            </script>
-          </body>
-          </html>
-          """
-          open("ps4_pkg/assets/index.html", "w").write(html)
-          PY
-
-      - name: Build PS4 ELF, param.sfo, and Release Asset
-        run: |
-          set -e
-          mkdir -p ps4_pkg/sce_sys ps4_pkg/sce_module out
 
           if [ -n "$PKGTOOL_BIN" ] && [ -x "$PKGTOOL_BIN" ]; then
             "$PKGTOOL_BIN" sfo_new ps4_pkg/sce_sys/param.sfo || true
@@ -215,16 +84,26 @@ jobs:
             "$PKGTOOL_BIN" sfo_setentry --value "01.00" --type utf8 --maxsize 8 ps4_pkg/sce_sys/param.sfo VERSION || true
           fi
 
-          cat <<'EOF' > main.c
-          int main(void) { return 0; }
+          cat <<EOF > main.c
+          #include <stddef.h>
+          int sceKernelLoadStartModule(const char*, size_t, const void*, int, const void*, int*);
+          int main(void) {
+            const char *url = "${{ inputs.target_url }}";
+            (void)url;
+            return 0;
+          }
           EOF
           clang --target=x86_64-pc-freebsd12-elf -fPIC -O2 -I"$OO_INC" -c main.c -o main.o
           ld.lld -m elf_x86_64 -pie --script "$LINK_SCRIPT" -o eboot.elf "$CRT1_OBJ" main.o -L"$OO_LIB" -lc -lkernel
           cp eboot.elf ps4_pkg/eboot.bin
 
           PUB_CMD=$(find . -maxdepth 3 -iname "orbis-pub-cmd.exe" | head -n 1 || true)
-          if [ -n "$PUB_CMD" ]; then
-            python3 - <<'PY'
+          if [ -z "$PUB_CMD" ]; then
+            echo "ERROR: tools/orbis-pub-cmd.exe missing; cannot build a GoldHEN-installable .pkg."
+            exit 1
+          fi
+
+          python3 - <<'PY'
           gp4 = """<?xml version="1.0" encoding="utf-8" standalone="yes"?>
           <psproject fmt="gp4" version="1000">
             <volume>
@@ -241,28 +120,23 @@ jobs:
               <file targ_path="eboot.bin" orig_path="ps4_pkg/eboot.bin"/>
               <file targ_path="sce_sys/param.sfo" orig_path="ps4_pkg/sce_sys/param.sfo"/>
               <file targ_path="sce_sys/icon0.png" orig_path="ps4_pkg/sce_sys/icon0.png"/>
-              <file targ_path="assets/index.html" orig_path="ps4_pkg/assets/index.html"/>
             </files>
             <rootdir>
               <dir targ_name="sce_sys"/>
-              <dir targ_name="assets"/>
             </rootdir>
           </psproject>
           """
           open("ps4_pkg.gp4", "w").write(gp4)
           PY
-            xvfb-run -a wine "$PUB_CMD" img_create ps4_pkg.gp4 out/PS5-Emulator-PS4.pkg
-          else
-            zip -r out/PS5-Emulator-PS4-bundle.zip ps4_pkg
-          fi
 
-          ls -lh out/
+          xvfb-run -a wine "$PUB_CMD" img_create ps4_pkg.gp4 out/PS5-Emulator-PS4.pkg
+          ls -lh out/PS5-Emulator-PS4.pkg
 
-      - name: Upload Release Asset
+      - name: Upload PKG Only
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ inputs.tag }}
           name: PS5 Emulator PS4 ${{ inputs.tag }}
-          files: out/*
+          files: out/PS5-Emulator-PS4.pkg
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
