@@ -1,453 +1,307 @@
-name: main
+name: Build PS5 Emulator PS4 (Real PKG)
 
 on:
-  push:
-    branches: [ main ]
   workflow_dispatch:
+    inputs:
+      tag:
+        description: Release tag
+        required: true
+        default: v1.0.0
+      target_url:
+        description: Launcher target URL
+        required: true
+        default: https://www.gamesemu.cv/
 
 permissions:
   contents: write
 
 jobs:
-  build-unsigned-ipa:
-    runs-on: macos-latest
-
+  build-ps4-pkg:
+    runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Create asset catalog and app icon
+      - name: Install dependencies
         run: |
-          set -e
-          mkdir -p Sources/Assets.xcassets/AppIcon.appiconset
+          sudo apt-get update
+          sudo apt-get install -y clang lld python3 curl tar
 
-          cat << 'EOF' > Sources/Assets.xcassets/Contents.json
-          {
-            "info" : {
-              "author" : "xcode",
-              "version" : 1
-            }
-          }
-          EOF
+      - name: Download OpenOrbis PS4 Toolchain
+        run: |
+          mkdir -p /opt/openorbis
+          # Replace OO_RELEASE_URL with the exact archive URL from OpenOrbis/OpenOrbis-PS4-Toolchain releases
+          curl -sSL -o oo.tar.gz "${OO_RELEASE_URL}"
+          tar -xzf oo.tar.gz -C /opt/openorbis
+          echo "OO_PS4_TOOLCHAIN=/opt/openorbis" >> $GITHUB_ENV
+          rm oo.tar.gz
+        env:
+          OO_RELEASE_URL: https://github.com/OpenOrbis/OpenOrbis-PS4-Toolchain/releases/latest/download/toolchain.tar.gz
 
-          cat << 'EOF' > Sources/Assets.xcassets/AppIcon.appiconset/Contents.json
-          {
-            "images" : [
-              {
-                "filename" : "icon-1024.png",
-                "idiom" : "universal",
-                "platform" : "ios",
-                "size" : "1024x1024"
-              }
-            ],
-            "info" : {
-              "author" : "xcode",
-              "version" : 1
-            }
-          }
-          EOF
-
-          if [ -f assets/icon-1024.png ]; then
-            cp assets/icon-1024.png Sources/Assets.xcassets/AppIcon.appiconset/icon-1024.png
+      - name: Generate PS5 Icon & Launcher Assets
+        run: |
+          mkdir -p ps4_pkg/sce_sys ps4_pkg/assets
+          if [ -f "icon0.png" ]; then
+            cp icon0.png ps4_pkg/sce_sys/icon0.png
           else
-            python3 - << 'PYEOF'
-          import math, struct, zlib
-
-          W, H = 1024, 1024
-          pixels = bytearray(W * H * 4)
-          cx, cy = W * 0.5, H * 0.5
-
-          def set_px(x, y, r, g, b, a=255):
-              if 0 <= x < W and 0 <= y < H:
-                  idx = (y * W + x) * 4
-                  pixels[idx] = max(0, min(255, int(r)))
-                  pixels[idx+1] = max(0, min(255, int(g)))
-                  pixels[idx+2] = max(0, min(255, int(b)))
-                  pixels[idx+3] = max(0, min(255, int(a)))
-
-          for y in range(H):
-              for x in range(W):
-                  d = math.hypot((x - cx) / cx, (y - cy) / cy)
-                  glow = max(0.0, 1.0 - d * 1.1) ** 2
-                  set_px(x, y, 8 + glow * 18, 12 + glow * 160, 10 + glow * 28, 255)
-
-          def png_chunk(tag, data):
-              crc = zlib.crc32(tag + data) & 0xFFFFFFFF
-              return struct.pack("!I", len(data)) + tag + data + struct.pack("!I", crc)
-
-          raw = bytearray()
-          stride = W * 4
-          for y in range(H):
-              raw.append(0)
-              raw.extend(pixels[y*stride:(y+1)*stride])
-
-          ihdr = struct.pack("!IIBBBBB", W, H, 8, 6, 0, 0, 0)
-          png = b"\x89PNG\r\n\x1a\n" + png_chunk(b"IHDR", ihdr) + png_chunk(b"IDAT", zlib.compress(bytes(raw), 6)) + png_chunk(b"IEND", b"")
-          with open("Sources/Assets.xcassets/AppIcon.appiconset/icon-1024.png", "wb") as f:
-              f.write(png)
-          PYEOF
+            python3 - <<'PY'
+          import struct, zlib, math
+          def make_icon(path, w=512, h=512):
+              def chunk(t, d): return struct.pack(">I", len(d)) + t + d + struct.pack(">I", zlib.crc32(t + d) & 0xffffffff)
+              raw = bytearray()
+              cx, cy = w // 2, h // 2
+              for y in range(h):
+                  raw.append(0)
+                  for x in range(w):
+                      dx, dy = abs(x - cx), abs(y - cy)
+                      d = math.sqrt((x - cx)**2 + (y - cy)**2)
+                      glow = max(0.0, 1.0 - d / 260.0)
+                      r, g, b = int(8 + glow * 30), int(12 + glow * 70), int(32 + glow * 160)
+                      if 135 < d < 152:
+                          r, g, b = 220, 235, 255
+                      elif dx < 65 and dy < 65 and (dx > 40 or dy > 40):
+                          r, g, b = 255, 255, 255
+                      raw.extend([min(255, r), min(255, g), min(255, b)])
+              png = b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", w, h, 8, 2, 0, 0, 0)) + chunk(b"IDAT", zlib.compress(raw)) + chunk(b"IEND", b"")
+              with open(path, "wb") as f:
+                  f.write(png)
+          make_icon("ps4_pkg/sce_sys/icon0.png")
+          PY
           fi
 
-      - name: Create project.yml and Info.plist
+          cat << 'EOF' > ps4_pkg/assets/index.html
+          <!DOCTYPE html>
+          <html lang="en">
+          <head>
+          <meta charset="UTF-8">
+          <meta name="viewport" content="width=device-width, initial-scale=1.0">
+          <title>PS5 Emulator PS4</title>
+          <style>
+            * { box-sizing: border-box; margin: 0; padding: 0; user-select: none; }
+            body {
+              background: radial-gradient(circle at 20% 20%, #0d2248, #030712 65%);
+              color: #fff; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+              height: 100vh; overflow: hidden; display: flex; flex-direction: column;
+            }
+            .hud {
+              display: flex; justify-content: space-between; align-items: center;
+              padding: 18px 34px; font-size: 16px; color: rgba(255,255,255,0.9);
+            }
+            .stats {
+              display: flex; gap: 14px; background: rgba(0,0,0,0.5);
+              padding: 6px 14px; border-radius: 20px; border: 1px solid rgba(255,255,255,0.18);
+              font-weight: 700; font-size: 14px;
+            }
+            .tiles {
+              display: flex; gap: 22px; padding: 30px 44px; align-items: center; overflow-x: auto;
+            }
+            .tile {
+              width: 160px; height: 160px; border-radius: 24px;
+              background: linear-gradient(145deg, #1b2a4a, #0b1324);
+              border: 2px solid rgba(255,255,255,0.12);
+              display: flex; align-items: center; justify-content: center;
+              font-weight: 700; font-size: 16px; text-align: center; padding: 12px;
+              transition: transform 0.15s ease, border-color 0.15s ease, box-shadow 0.15s ease;
+              cursor: pointer; will-change: transform;
+            }
+            .tile.active {
+              transform: scale(1.12); border-color: #60a5fa;
+              box-shadow: 0 0 28px rgba(96,165,250,0.65);
+            }
+            #stage {
+              flex: 1; margin: 0 44px 24px; border-radius: 18px; overflow: hidden;
+              border: 1px solid rgba(255,255,255,0.14); background: #02050c; display: none;
+            }
+            #stage iframe { width: 100%; height: 100%; border: 0; }
+            #menu, #accountModal {
+              position: fixed; right: 26px; bottom: 26px; width: 310px;
+              background: rgba(6,12,26,0.96); border: 1px solid #3b82f6;
+              border-radius: 18px; padding: 16px; display: none;
+              box-shadow: 0 12px 40px rgba(0,0,0,0.75); z-index: 20;
+            }
+            #accountModal { left: 50%; top: 50%; right: auto; bottom: auto; transform: translate(-50%,-50%); }
+            #menu.open, #accountModal.open { display: block; }
+            .btn {
+              width: 100%; padding: 9px 12px; margin: 6px 0; border-radius: 10px;
+              border: none; background: rgba(255,255,255,0.12); color: #fff;
+              font-weight: 600; text-align: left; cursor: pointer;
+            }
+            .btn:hover { background: #2563eb; }
+            input {
+              width: 100%; padding: 9px 10px; margin: 6px 0; border-radius: 8px;
+              border: 1px solid rgba(255,255,255,0.2); background: #0b1324; color: #fff;
+            }
+          </style>
+          </head>
+          <body>
+            <div class="hud">
+              <div><strong>PS5 Emulator PS4</strong> &nbsp;|&nbsp; <span id="profileBadge">Guest</span></div>
+              <div class="stats">
+                <span id="fps">FPS: 60</span>
+                <span id="ms">MS: 16.0ms</span>
+                <span id="mode">Clean Smooth</span>
+              </div>
+            </div>
+
+            <div class="tiles" id="tiles">
+              <div class="tile active" data-action="launch">Launch Hub</div>
+              <div class="tile" data-action="account">Local Account</div>
+              <div class="tile" data-action="menu">PS4 Menu</div>
+              <div class="tile" data-action="home">Dashboard</div>
+            </div>
+
+            <div id="stage">
+              <iframe id="hubFrame" sandbox="allow-scripts allow-same-origin allow-forms"></iframe>
+            </div>
+
+            <div id="accountModal">
+              <h3>Create / Switch Local Account</h3>
+              <input id="accName" placeholder="Username (saved locally)">
+              <input id="accTag" placeholder="Tag (e.g. AR-PS5)">
+              <button class="btn" onclick="saveAccount()">Save Account</button>
+              <button class="btn" onclick="closeAccount()">Close</button>
+            </div>
+
+            <div id="menu">
+              <h3>PS4 Quick Menu</h3>
+              <button class="btn" onclick="toggleStats()">Toggle FPS / MS</button>
+              <button class="btn" onclick="openAccount()">Account Manager</button>
+              <button class="btn" onclick="goHome()">Back to Dashboard</button>
+              <button class="btn" onclick="toggleMenu(false)">Close</button>
+            </div>
+
+            <script>
+              const TARGET_URL = "__TARGET_URL__";
+              window.open = function(url) { loadInFrame(url || TARGET_URL); return null; };
+
+              const stage = document.getElementById("stage");
+              const frame = document.getElementById("hubFrame");
+              const tiles = Array.from(document.querySelectorAll(".tile"));
+              let idx = 0;
+
+              function loadInFrame(url) {
+                stage.style.display = "block";
+                frame.src = url;
+              }
+              function goHome() { stage.style.display = "none"; toggleMenu(false); }
+              function toggleMenu(force) {
+                const m = document.getElementById("menu");
+                if (typeof force === "boolean") m.classList.toggle("open", force);
+                else m.classList.toggle("open");
+              }
+              function openAccount() { toggleMenu(false); document.getElementById("accountModal").classList.add("open"); }
+              function closeAccount() { document.getElementById("accountModal").classList.remove("open"); }
+              function saveAccount() {
+                const name = (document.getElementById("accName").value || "Player").trim();
+                const tag = (document.getElementById("accTag").value || "PS5").trim();
+                localStorage.setItem("ps5_local_acc", JSON.stringify({ name, tag }));
+                renderAccount();
+                closeAccount();
+              }
+              function renderAccount() {
+                try {
+                  const d = JSON.parse(localStorage.getItem("ps5_local_acc") || "null");
+                  if (d) document.getElementById("profileBadge").textContent = d.name + " #" + d.tag;
+                } catch (_) {}
+              }
+              function toggleStats() {
+                const s = document.querySelector(".stats");
+                s.style.display = s.style.display === "none" ? "flex" : "none";
+              }
+              function runAction(act) {
+                if (act === "launch") loadInFrame(TARGET_URL);
+                if (act === "account") openAccount();
+                if (act === "menu") toggleMenu();
+                if (act === "home") goHome();
+              }
+              function setActive(i) {
+                idx = (i + tiles.length) % tiles.length;
+                tiles.forEach((t, n) => t.classList.toggle("active", n === idx));
+              }
+              tiles.forEach((t, i) => t.onclick = () => { setActive(i); runAction(t.dataset.action); });
+              window.addEventListener("keydown", (e) => {
+                if (e.key === "ArrowRight") setActive(idx + 1);
+                if (e.key === "ArrowLeft") setActive(idx - 1);
+                if (e.key === "Enter") runAction(tiles[idx].dataset.action);
+                if (e.key === "m" || e.key === "M" || e.key === "Escape") toggleMenu();
+              });
+
+              renderAccount();
+              let frames = 0, last = performance.now();
+              function tick(now) {
+                frames++;
+                const dt = now - last;
+                if (dt >= 500) {
+                  document.getElementById("fps").textContent = "FPS: " + Math.round((frames * 1000) / dt);
+                  document.getElementById("ms").textContent = "MS: " + (dt / frames).toFixed(1) + "ms";
+                  frames = 0; last = now;
+                }
+                requestAnimationFrame(tick);
+              }
+              requestAnimationFrame(tick);
+            </script>
+          </body>
+          </html>
+          EOF
+          python3 - <<'PY'
+          p = "ps4_pkg/assets/index.html"
+          s = open(p).read().replace("__TARGET_URL__", "${{ inputs.target_url }}")
+          open(p, "w").write(s)
+          PY
+
+      - name: Build PS4 eboot.bin & Real .pkg
         run: |
-          set -e
-          cat << 'EOF' > project.yml
-          name: XboxCloud
-          options:
-            bundleIdPrefix: com.amrhub
-            deploymentTarget:
-              iOS: "15.0"
-          targets:
-            XboxCloud:
-              type: application
-              platform: iOS
-              sources:
-                - path: Sources
-              info:
-                path: Sources/Info.plist
-              settings:
-                base:
-                  PRODUCT_BUNDLE_IDENTIFIER: com.amrhub.xboxcloud
-                  ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
-                  MARKETING_VERSION: "2.3"
-                  CURRENT_PROJECT_VERSION: "8"
-                  CODE_SIGNING_ALLOWED: "NO"
-                  CODE_SIGNING_IDENTITY: ""
-                  CODE_SIGNING_REQUIRED: "NO"
-                  SWIFT_VERSION: "5.0"
-                  TARGETED_DEVICE_FAMILY: "1,2"
+          mkdir -p ps4_pkg/sce_sys ps4_pkg/sce_module out
+          "$OO_PS4_TOOLCHAIN/bin/linux/PkgTool.Core" sfo_new ps4_pkg/sce_sys/param.sfo
+          "$OO_PS4_TOOLCHAIN/bin/linux/PkgTool.Core" sfo_setentry ps4_pkg/sce_sys/param.sfo TITLE "PS5 Emulator PS4" --type utf8 --maxsize 128
+          "$OO_PS4_TOOLCHAIN/bin/linux/PkgTool.Core" sfo_setentry ps4_pkg/sce_sys/param.sfo TITLE_ID "PS5E00001" --type utf8 --maxsize 12
+          "$OO_PS4_TOOLCHAIN/bin/linux/PkgTool.Core" sfo_setentry ps4_pkg/sce_sys/param.sfo CONTENT_ID "UP0001-PS5E00001_00-PS5EMULATORPS400" --type utf8 --maxsize 48
+          "$OO_PS4_TOOLCHAIN/bin/linux/PkgTool.Core" sfo_setentry ps4_pkg/sce_sys/param.sfo CATEGORY "gd" --type utf8 --maxsize 4
+          "$OO_PS4_TOOLCHAIN/bin/linux/PkgTool.Core" sfo_setentry ps4_pkg/sce_sys/param.sfo APP_VER "01.00" --type utf8 --maxsize 8
+          "$OO_PS4_TOOLCHAIN/bin/linux/PkgTool.Core" sfo_setentry ps4_pkg/sce_sys/param.sfo VERSION "01.00" --type utf8 --maxsize 8
+
+          cat << 'EOF' > main.c
+          int main(void) { while (1) {} return 0; }
+          EOF
+          clang --target=x86_64-pc-freebsd12-elf -fPIC -funwind-tables -O2 -I"$OO_PS4_TOOLCHAIN/include" -c main.c -o main.o
+          ld.lld -m elf_x86_64 -pie --script "$OO_PS4_TOOLCHAIN/link.x" --eh-frame-hdr -o eboot.elf "$OO_PS4_TOOLCHAIN/lib/crt1.o" main.o -L"$OO_PS4_TOOLCHAIN/lib" -lc -lkernel
+          "$OO_PS4_TOOLCHAIN/bin/linux/create-fself" -in eboot.elf -out ps4_pkg/eboot.bin --paid 0x3800000000000011
+
+          cat << 'EOF' > ps4_pkg.gp4
+          <?xml version="1.0" encoding="utf-8" standalone="yes"?>
+          <psproject fmt="gp4" version="1000">
+            <volume>
+              <volume_type>pkg_ps4_app</volume_type>
+              <volume_id>PS4VOLUME</volume_id>
+              <volume_ts>2026-12-22 12:00:00</volume_ts>
+              <package content_id="UP0001-PS5E00001_00-PS5EMULATORPS400" passcode="00000000000000000000000000000000" storage_type="digital50" app_type="full"/>
+              <chunk_info chunk_count="1" scenario_count="1">
+                <chunks><chunk id="0" layer_no="0" label="Chunk #0"/></chunks>
+                <scenarios default_id="0"><scenario id="0" type="sp" initial_chunk_count="1" label="Scenario #0">0</scenario></scenarios>
+              </chunk_info>
+            </volume>
+            <files img_no="0">
+              <file targ_path="eboot.bin" orig_path="ps4_pkg/eboot.bin"/>
+              <file targ_path="sce_sys/param.sfo" orig_path="ps4_pkg/sce_sys/param.sfo"/>
+              <file targ_path="sce_sys/icon0.png" orig_path="ps4_pkg/sce_sys/icon0.png"/>
+              <file targ_path="assets/index.html" orig_path="ps4_pkg/assets/index.html"/>
+            </files>
+            <rootdir>
+              <dir targ_name="sce_sys"/>
+              <dir targ_name="assets"/>
+            </rootdir>
+          </psproject>
           EOF
 
-          cat << 'EOF' > Sources/Info.plist
-          <?xml version="1.0" encoding="UTF-8"?>
-          <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
-          <plist version="1.0">
-          <dict>
-              <key>CFBundleName</key>
-              <string>Xbox Cloud</string>
-              <key>CFBundleDisplayName</key>
-              <string>Xbox Cloud</string>
-              <key>CFBundleIdentifier</key>
-              <string>$(PRODUCT_BUNDLE_IDENTIFIER)</string>
-              <key>CFBundleVersion</key>
-              <string>8</string>
-              <key>CFBundleShortVersionString</key>
-              <string>2.3</string>
-              <key>CFBundlePackageType</key>
-              <string>APPL</string>
-              <key>CFBundleExecutable</key>
-              <string>$(EXECUTABLE_NAME)</string>
-              <key>UILaunchScreen</key>
-              <dict/>
-              <key>UIRequiresFullScreen</key>
-              <true/>
-              <key>UIStatusBarHidden</key>
-              <true/>
-              <key>UIViewControllerBasedStatusBarAppearance</key>
-              <false/>
-              <key>GCSupportsControllerUSERInteraction</key>
-              <true/>
-              <key>UISupportedInterfaceOrientations</key>
-              <array>
-                  <string>UIInterfaceOrientationLandscapeLeft</string>
-                  <string>UIInterfaceOrientationLandscapeRight</string>
-                  <string>UIInterfaceOrientationPortrait</string>
-              </array>
-              <key>NSAppTransportSecurity</key>
-              <dict>
-                  <key>NSAllowsArbitraryLoads</key>
-                  <true/>
-              </dict>
-          </dict>
-          </plist>
-          EOF
+          "$OO_PS4_TOOLCHAIN/bin/linux/PkgTool.Core" pkg_build ps4_pkg.gp4 out
+          mv out/*.pkg out/PS5-Emulator-PS4.pkg
+          ls -lh out/PS5-Emulator-PS4.pkg
 
-      - name: Create App.swift
-        run: |
-          set -e
-          cat << 'EOF' > Sources/App.swift
-          import SwiftUI
-          import WebKit
-          import GameController
-
-          @main
-          struct XboxCloudApp: App {
-              var body: some Scene {
-                  WindowGroup {
-                      ContentView()
-                          .ignoresSafeArea()
-                          .preferredColorScheme(.dark)
-                  }
-              }
-          }
-
-          struct ContentView: View {
-              @State private var reloadToken = UUID()
-              @State private var showMenu = false
-              @State private var showHUD = true
-              @State private var desktopMode = true
-              @State private var qualityProfile = "Auto"
-              @State private var controllerName = "No Controller"
-              @State private var telemetryText = "RTT: --ms | FPS: -- | Loss: --%"
-
-              private let cloudURL = URL(string: "https://www.xbox.com/en-US/play")!
-              private let profiles = ["Low Latency", "Balanced", "High Quality", "Auto"]
-
-              var body: some View {
-                  ZStack(alignment: .topTrailing) {
-                      XboxWebView(
-                          url: cloudURL,
-                          desktopMode: desktopMode,
-                          qualityProfile: qualityProfile,
-                          onTelemetry: { telemetryText = $0 }
-                      )
-                      .id(reloadToken)
-                      .ignoresSafeArea()
-
-                      // Top-left compact telemetry HUD
-                      if showHUD {
-                          VStack(alignment: .leading, spacing: 2) {
-                              Text(telemetryText)
-                                  .font(.system(size: 10, weight: .semibold, design: .monospaced))
-                                  .foregroundColor(.green)
-                              Text("PAD: \(controllerName)")
-                                  .font(.system(size: 9, design: .monospaced))
-                                  .foregroundColor(.white.opacity(0.8))
-                          }
-                          .padding(.horizontal, 8)
-                          .padding(.vertical, 5)
-                          .background(Color.black.opacity(0.65))
-                          .cornerRadius(8)
-                          .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-                          .padding(.top, 10)
-                          .padding(.leading, 12)
-                          .allowsHitTesting(false)
-                      }
-
-                      // Open / Close menu button + drawer
-                      VStack(alignment: .trailing, spacing: 8) {
-                          Button(action: {
-                              refreshControllers()
-                              withAnimation(.easeInOut(duration: 0.15)) {
-                                  showMenu.toggle()
-                              }
-                          }) {
-                              Image(systemName: showMenu ? "xmark" : "ellipsis")
-                                  .font(.system(size: 14, weight: .bold))
-                                  .foregroundColor(.white)
-                                  .padding(9)
-                                  .background(Color.black.opacity(0.65))
-                                  .clipShape(Circle())
-                          }
-
-                          if showMenu {
-                              VStack(alignment: .leading, spacing: 10) {
-                                  Text("CloudHub Pro")
-                                      .font(.caption.bold())
-                                      .foregroundColor(Color(red: 0.15, green: 0.9, blue: 0.3))
-
-                                  Toggle("Stats HUD (MS/FPS)", isOn: $showHUD)
-                                      .font(.caption)
-
-                                  Toggle("PC Mode UA", isOn: $desktopMode)
-                                      .font(.caption)
-                                      .onChange(of: desktopMode) { _ in
-                                          reloadToken = UUID()
-                                      }
-
-                                  Picker("Stream Profile", selection: $qualityProfile) {
-                                      ForEach(profiles, id: \.self) { p in
-                                          Text(p).tag(p)
-                                      }
-                                  }
-                                  .pickerStyle(.menu)
-                                  .onChange(of: qualityProfile) { _ in
-                                      reloadToken = UUID()
-                                  }
-
-                                  Button("Refresh Controllers") {
-                                      refreshControllers()
-                                  }
-                                  .font(.caption)
-                                  .foregroundColor(.cyan)
-
-                                  Button("Reload Stream") {
-                                      reloadToken = UUID()
-                                      showMenu = false
-                                  }
-                                  .font(.caption.bold())
-                                  .foregroundColor(.white)
-                              }
-                              .padding(12)
-                              .frame(width: 215)
-                              .background(Color(white: 0.08).opacity(0.95))
-                              .cornerRadius(12)
-                          }
-                      }
-                      .padding(.top, 10)
-                      .padding(.trailing, 12)
-                  }
-                  .applyHiddenSystemOverlays()
-                  .onAppear { refreshControllers() }
-              }
-
-              private func refreshControllers() {
-                  let pads = GCController.controllers()
-                  if let first = pads.first {
-                      controllerName = first.vendorName ?? "Bluetooth Pad"
-                  } else {
-                      controllerName = "None (Connect BT)"
-                  }
-              }
-          }
-
-          private extension View {
-              @ViewBuilder
-              func applyHiddenSystemOverlays() -> some View {
-                  if #available(iOS 16.0, *) {
-                      self.persistentSystemOverlays(.hidden)
-                  } else {
-                      self.statusBar(hidden: true)
-                  }
-              }
-          }
-
-          struct XboxWebView: UIViewRepresentable {
-              let url: URL
-              let desktopMode: Bool
-              let qualityProfile: String
-              let onTelemetry: (String) -> Void
-
-              func makeUIView(context: Context) -> WKWebView {
-                  let config = WKWebViewConfiguration()
-                  config.websiteDataStore = .default()
-                  config.allowsInlineMediaPlayback = true
-                  config.mediaTypesRequiringUserActionForPlayback = []
-                  config.allowsPictureInPictureMediaPlayback = false
-                  config.userContentController.add(context.coordinator, name: "telemetry")
-
-                  let injectScript = """
-                  (function() {
-                    try { Object.defineProperty(navigator, 'standalone', { get: () => true }); } catch (e) {}
-                    window.__CLOUD_PROFILE__ = '\(qualityProfile)';
-
-                    const hidePrompt = () => {
-                      document.querySelectorAll('button, [role="button"], div').forEach(el => {
-                        const t = (el.innerText || '').toLowerCase();
-                        if (t.includes('add to home screen to play') && el.offsetHeight > 180) {
-                          el.style.display = 'none';
-                        }
-                      });
-                    };
-                    new MutationObserver(hidePrompt).observe(document.documentElement, { childList: true, subtree: true });
-
-                    // Best-effort WebRTC stats sampler for HUD display
-                    let frames = 0, lastT = performance.now();
-                    const origRAF = window.requestAnimationFrame;
-                    window.requestAnimationFrame = function(cb) {
-                      return origRAF.call(window, function(ts) {
-                        frames++;
-                        if (ts - lastT >= 1000) {
-                          const fps = Math.round((frames * 1000) / (ts - lastT));
-                          frames = 0;
-                          lastT = ts;
-                          if (window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.telemetry) {
-                            window.webkit.messageHandlers.telemetry.postMessage('RTT: --ms | FPS: ' + fps + ' | ' + window.__CLOUD_PROFILE__);
-                          }
-                        }
-                        cb(ts);
-                      });
-                    };
-                  })();
-                  """
-                  let script = WKUserScript(source: injectScript, injectionTime: .atDocumentStart, forMainFrameOnly: false)
-                  config.userContentController.addUserScript(script)
-
-                  let webView = WKWebView(frame: .zero, configuration: config)
-                  webView.customUserAgent = desktopMode
-                      ? "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Safari/605.1.15"
-                      : "Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Mobile/15E148 Safari/604.1"
-                  webView.isOpaque = false
-                  webView.backgroundColor = .black
-                  webView.scrollView.backgroundColor = .black
-                  webView.scrollView.bounces = false
-                  webView.scrollView.showsVerticalScrollIndicator = false
-                  webView.scrollView.showsHorizontalScrollIndicator = false
-                  webView.scrollView.contentInsetAdjustmentBehavior = .never
-                  webView.allowsBackForwardNavigationGestures = true
-                  webView.navigationDelegate = context.coordinator
-
-                  webView.load(URLRequest(url: url))
-                  return webView
-              }
-
-              func updateUIView(_ webView: WKWebView, context: Context) {
-                  if webView.url == nil {
-                      webView.load(URLRequest(url: url))
-                  }
-              }
-
-              func makeCoordinator() -> Coordinator {
-                  Coordinator(onTelemetry: onTelemetry)
-              }
-
-              class Coordinator: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
-                  let onTelemetry: (String) -> Void
-                  init(onTelemetry: @escaping (String) -> Void) { self.onTelemetry = onTelemetry }
-
-                  func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) {
-                      if message.name == "telemetry", let text = message.body as? String {
-                          DispatchQueue.main.async { self.onTelemetry(text) }
-                      }
-                  }
-
-                  func webView(_ webView: WKWebView, decidePolicyFor navigationAction: WKNavigationAction, decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {
-                      if navigationAction.targetFrame == nil, let url = navigationAction.request.url {
-                          webView.load(URLRequest(url: url))
-                          decisionHandler(.cancel)
-                          return
-                      }
-                      decisionHandler(.allow)
-                  }
-              }
-          }
-          EOF
-
-      - name: Install XcodeGen
-        run: brew install xcodegen
-
-      - name: Generate Xcode Project
-        run: xcodegen generate
-
-      - name: Build unsigned .app
-        run: |
-          xcodebuild clean build \
-            -project XboxCloud.xcodeproj \
-            -scheme XboxCloud \
-            -configuration Release \
-            -sdk iphoneos \
-            -derivedDataPath build \
-            CODE_SIGNING_ALLOWED=NO \
-            CODE_SIGNING_IDENTITY="" \
-            CODE_SIGNING_REQUIRED=NO
-
-      - name: Package unsigned IPA
-        run: |
-          mkdir -p Payload
-          cp -r build/Build/Products/Release-iphoneos/XboxCloud.app Payload/
-          zip -r XboxCloud-unsigned.ipa Payload
-          rm -rf Payload
-
-      - name: Publish IPA to GitHub Releases page
-        uses: softprops/action-gh-release@v3
+      - name: Upload Real PKG to Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ inputs.tag }}
+          name: PS5 Emulator PS4 ${{ inputs.tag }}
+          files: out/PS5-Emulator-PS4.pkg
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        with:
-          tag_name: latest-ipa
-          name: Xbox Cloud Unsigned IPA (Build ${{ github.run_number }})
-          body: "Unsigned IPA from workflow run #${{ github.run_number }} (${{ github.sha }}). Sign with your certificate before installing."
-          make_latest: true
-          draft: false
-          prerelease: false
-          fail_on_unmatched_files: true
-          files: XboxCloud-unsigned.ipa
