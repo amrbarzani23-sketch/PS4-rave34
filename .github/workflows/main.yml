@@ -27,16 +27,13 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y clang lld python3 curl tar
 
-      - name: Download OpenOrbis PS4 Toolchain
+      - name: Download OpenOrbis PS4 Toolchain (v0.5.4)
         run: |
           mkdir -p /opt/openorbis
-          # Replace OO_RELEASE_URL with the exact archive URL from OpenOrbis/OpenOrbis-PS4-Toolchain releases
-          curl -sSL -o oo.tar.gz "${OO_RELEASE_URL}"
+          curl -fSL -o oo.tar.gz "https://github.com/OpenOrbis/OpenOrbis-PS4-Toolchain/releases/download/v0.5.4/toolchain-llvm-18.tar.gz"
           tar -xzf oo.tar.gz -C /opt/openorbis
           echo "OO_PS4_TOOLCHAIN=/opt/openorbis" >> $GITHUB_ENV
           rm oo.tar.gz
-        env:
-          OO_RELEASE_URL: https://github.com/OpenOrbis/OpenOrbis-PS4-Toolchain/releases/latest/download/toolchain.tar.gz
 
       - name: Generate PS5 Icon & Launcher Assets
         run: |
