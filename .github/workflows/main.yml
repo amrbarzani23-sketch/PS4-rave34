@@ -50,6 +50,7 @@ jobs:
           OO_INC=$(find /opt/openorbis -type d -name "include" | head -n 1)
           OO_LIB=$(dirname "$CRT1_OBJ")
           FSELF_BIN=$(find /opt/openorbis -type f -name "create-fself" | head -n 1)
+          LIBKERNEL_SO=$(find /opt/openorbis -type f -name "libkernel.so" | head -n 1)
 
           echo "OO_PS4_TOOLCHAIN=/opt/openorbis" >> $GITHUB_ENV
           echo "PKGTOOL_BIN=$PKGTOOL_BIN" >> $GITHUB_ENV
@@ -58,12 +59,18 @@ jobs:
           echo "OO_INC=$OO_INC" >> $GITHUB_ENV
           echo "OO_LIB=$OO_LIB" >> $GITHUB_ENV
           echo "FSELF_BIN=$FSELF_BIN" >> $GITHUB_ENV
+          echo "LIBKERNEL_SO=$LIBKERNEL_SO" >> $GITHUB_ENV
+
+          if [ -n "$LIBKERNEL_SO" ]; then
+            sudo ln -sf "$LIBKERNEL_SO" /libkernel.so
+          fi
 
           echo "LINK_SCRIPT=$LINK_SCRIPT"
           echo "CRT1_OBJ=$CRT1_OBJ"
           echo "OO_INC=$OO_INC"
           echo "OO_LIB=$OO_LIB"
           echo "FSELF_BIN=$FSELF_BIN"
+          echo "LIBKERNEL_SO=$LIBKERNEL_SO"
           test -n "$LINK_SCRIPT" && test -n "$CRT1_OBJ" && test -n "$FSELF_BIN" && test -n "$PKGTOOL_BIN"
 
       - name: Prepare PS5 Icon & Launcher Assets
@@ -222,7 +229,12 @@ jobs:
           clang --target=x86_64-pc-freebsd12-elf -fPIC -funwind-tables -O2 -I"$OO_INC" -c main.c -o main.o
           ld.lld -m elf_x86_64 -pie --script "$LINK_SCRIPT" --eh-frame-hdr -o eboot.elf "$CRT1_OBJ" main.o -L"$OO_LIB" -lc -lkernel
 
-          "$FSELF_BIN" -in eboot.elf -out ps4_pkg/eboot.bin --paid 0x3800000000000011 --eboot=ps4_pkg/eboot.bin || "$FSELF_BIN" -in eboot.elf --eboot ps4_pkg/eboot.bin --paid 0x3800000000000011
+          if [ -n "$LIBKERNEL_SO" ]; then
+            cp "$LIBKERNEL_SO" ps4_pkg/sce_module/libkernel.so
+          fi
+
+          "$FSELF_BIN" -in eboot.elf -out ps4_pkg/eboot.bin --paid 0x3800000000000011 --lib "$OO_LIB" \
+            || "$FSELF_BIN" -in eboot.elf -out ps4_pkg/eboot.bin --paid 0x3800000000000011
 
           cat << 'EOF' > ps4_pkg.gp4
           <?xml version="1.0" encoding="utf-8" standalone="yes"?>
