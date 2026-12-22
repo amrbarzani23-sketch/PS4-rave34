@@ -213,6 +213,7 @@ jobs:
         run: |
           set -e
           mkdir -p ps4_pkg/sce_sys ps4_pkg/sce_module out
+
           "$PKGTOOL_BIN" sfo_new ps4_pkg/sce_sys/param.sfo
           "$PKGTOOL_BIN" sfo_setentry --value "PS5 Emulator PS4" --type utf8 --maxsize 128 ps4_pkg/sce_sys/param.sfo TITLE
           "$PKGTOOL_BIN" sfo_setentry --value "PS5E00001" --type utf8 --maxsize 12 ps4_pkg/sce_sys/param.sfo TITLE_ID
@@ -220,32 +221,25 @@ jobs:
           "$PKGTOOL_BIN" sfo_setentry --value "gd" --type utf8 --maxsize 4 ps4_pkg/sce_sys/param.sfo CATEGORY
           "$PKGTOOL_BIN" sfo_setentry --value "01.00" --type utf8 --maxsize 8 ps4_pkg/sce_sys/param.sfo APP_VER
           "$PKGTOOL_BIN" sfo_setentry --value "01.00" --type utf8 --maxsize 8 ps4_pkg/sce_sys/param.sfo VERSION
+          "$PKGTOOL_BIN" sfo_setentry --value "0" --type integer --maxsize 4 ps4_pkg/sce_sys/param.sfo ATTRIBUTE || true
 
           cat << 'EOF' > main.c
-          int main(void) { while (1) {} return 0; }
+          int main(void) { return 0; }
           EOF
-          clang --target=x86_64-pc-freebsd12-elf -fPIC -funwind-tables -O2 -I"$OO_INC" -c main.c -o main.o
-          ld.lld -m elf_x86_64 -pie --script "$LINK_SCRIPT" --eh-frame-hdr -o eboot.elf "$CRT1_OBJ" main.o -L"$OO_LIB" -lc -lkernel || true
+          clang --target=x86_64-pc-freebsd12-elf -fPIC -O2 -I"$OO_INC" -c main.c -o main.o
+          ld.lld -m elf_x86_64 -pie --script "$LINK_SCRIPT" -o eboot.elf "$CRT1_OBJ" main.o -L"$OO_LIB" -lc -lkernel
 
-          python3 - <<'PY'
-          import os, struct
-          elf_path = "eboot.elf" if os.path.exists("eboot.elf") else "main.o"
-          elf = open(elf_path, "rb").read()
-          header_size = 0x40
-          magic = struct.pack("<I", 0x1D3D154F)
-          version = b"\x00"
-          mode = b"\x01"
-          endian = b"\x01"
-          attrs = b"\x01"
-          pad = b"\x00" * 4
-          flags = struct.pack("<Q", 0x1)
-          elf_offset = struct.pack("<Q", header_size)
-          file_size = struct.pack("<Q", header_size + len(elf))
-          auth_info = struct.pack("<QQQ", 0x3800000000000011, 0x0, 0x0)
-          header = (magic + version + mode + endian + attrs + pad + flags + elf_offset + file_size + auth_info).ljust(header_size, b"\x00")
-          with open("ps4_pkg/eboot.bin", "wb") as f:
-              f.write(header + elf)
-          PY
+          FSELF_TOOL=$(find /opt/openorbis -type f \( -name "create-fself" -o -name "make_fself" -o -name "orbis-pub-fself" \) | head -n 1 || true)
+          if [ -n "$FSELF_TOOL" ]; then
+            chmod +x "$FSELF_TOOL" || true
+            "$FSELF_TOOL" -in eboot.elf -out ps4_pkg/eboot.bin --paid 0x3800000000000011 2>/dev/null \
+              || "$FSELF_TOOL" eboot.elf ps4_pkg/eboot.bin 2>/dev/null \
+              || cp eboot.elf ps4_pkg/eboot.bin
+          else
+            cp eboot.elf ps4_pkg/eboot.bin
+          fi
+
+          test -s ps4_pkg/sce_sys/icon0.png
 
           cat << 'EOF' > ps4_pkg.gp4
           <?xml version="1.0" encoding="utf-8" standalone="yes"?>
@@ -274,7 +268,9 @@ jobs:
           EOF
 
           "$PKGTOOL_BIN" pkg_build ps4_pkg.gp4 out
-          mv out/*.pkg out/PS5-Emulator-PS4.pkg
+          PKG_FILE=$(find out -maxdepth 1 -name "*.pkg" | head -n 1)
+          test -n "$PKG_FILE"
+          mv "$PKG_FILE" out/PS5-Emulator-PS4.pkg
           ls -lh out/PS5-Emulator-PS4.pkg
 
       - name: Upload Real PKG to Release
