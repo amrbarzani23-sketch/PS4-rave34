@@ -58,7 +58,7 @@ jobs:
         run: |
           set -e
           sudo apt-get update -qq
-          sudo apt-get install -qq -y clang lld python3 curl tar unzip libicu-dev libssl-dev ca-certificates
+          sudo apt-get install -qq -y clang lld python3 curl tar unzip libicu-dev libssl-dev ca-certificates zip
 
       - name: Download OpenOrbis & LibOrbisPkg (if not cached)
         if: steps.cache-tools.outputs.cache-hit != 'true'
@@ -103,7 +103,8 @@ jobs:
             echo "OO_LIB=$OO_LIB"
           } >> "$GITHUB_ENV"
 
-      - name: Build URL-Only eboot.bin, param.sfo, and PKG
+      - name: Build URL-Only eboot.bin, param.sfo, and optional PKG
+        id: pkgbuild
         env:
           TARGET_URL_VAL: ${{ inputs.target_url }}
           TITLE_ID_VAL: ${{ inputs.title_id }}
@@ -177,12 +178,8 @@ jobs:
           cp eboot.elf ps4_pkg/eboot.bin
 
           PUB_CMD="${{ steps.pubcmd.outputs.pub_cmd }}"
-          if [ -z "$PUB_CMD" ]; then
-            echo "ERROR: tools/orbis-pub-cmd.exe missing; cannot build a GoldHEN-installable .pkg."
-            exit 1
-          fi
-
-          python3 - <<'PY'
+          if [ -n "$PUB_CMD" ]; then
+            python3 - <<'PY'
           import os
           content_id = os.environ["CONTENT_ID_VAL"]
           gp4 = f"""<?xml version="1.0" encoding="utf-8" standalone="yes"?>
@@ -210,10 +207,18 @@ jobs:
           open("ps4_pkg.gp4", "w").write(gp4)
           PY
 
-          xvfb-run -a wine "$PUB_CMD" img_create ps4_pkg.gp4 out/PS5-Emulator-PS4.pkg
-          ls -lh out/PS5-Emulator-PS4.pkg
+            xvfb-run -a wine "$PUB_CMD" img_create ps4_pkg.gp4 out/PS5-Emulator-PS4.pkg
+            ls -lh out/PS5-Emulator-PS4.pkg
+            echo "pkg_built=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "orbis-pub-cmd.exe not found; skipping FPKG creation and bundling raw ps4_pkg files."
+            zip -rq out/PS5-Emulator-PS4-raw.zip ps4_pkg
+            ls -lh out/PS5-Emulator-PS4-raw.zip
+            echo "pkg_built=false" >> "$GITHUB_OUTPUT"
+          fi
 
-      - name: Upload PKG Only
+      - name: Upload FPKG Release
+        if: steps.pkgbuild.outputs.pkg_built == 'true'
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ inputs.tag }}
@@ -221,3 +226,14 @@ jobs:
           files: out/PS5-Emulator-PS4.pkg
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Upload Raw Build Artifact (eboot.bin + param.sfo)
+        if: steps.pkgbuild.outputs.pkg_built != 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: PS5-Emulator-PS4-raw-${{ inputs.tag }}
+          path: |
+            ps4_pkg/eboot.bin
+            ps4_pkg/sce_sys/param.sfo
+            ps4_pkg/sce_sys/icon0.png
+            out/PS5-Emulator-PS4-raw.zip
