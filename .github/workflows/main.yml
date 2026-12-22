@@ -28,8 +28,18 @@ jobs:
 
       - name: Install dependencies
         run: |
+          set -e
           sudo apt-get update
-          sudo apt-get install -y clang lld python3 curl tar unzip libicu-dev
+          sudo apt-get install -y clang lld python3 curl tar unzip libicu-dev libssl-dev ca-certificates
+          if ! ldconfig -p | grep -q "libssl.so.1.1"; then
+            curl -fSL -o libssl1.1.deb "http://archive.ubuntu.com/ubuntu/pool/main/o/openssl/libssl1.1_1.1.1f-1ubuntu2_amd64.deb" && sudo dpkg -i libssl1.1.deb || true
+            rm -f libssl1.1.deb
+          fi
+          SSL3=$(find /usr/lib /lib -name "libssl.so.3" 2>/dev/null | head -n 1)
+          CRYPTO3=$(find /usr/lib /lib -name "libcrypto.so.3" 2>/dev/null | head -n 1)
+          [ -n "$SSL3" ] && [ ! -e /usr/lib/x86_64-linux-gnu/libssl.so.1.1 ] && sudo ln -sf "$SSL3" /usr/lib/x86_64-linux-gnu/libssl.so.1.1 || true
+          [ -n "$CRYPTO3" ] && [ ! -e /usr/lib/x86_64-linux-gnu/libcrypto.so.1.1 ] && sudo ln -sf "$CRYPTO3" /usr/lib/x86_64-linux-gnu/libcrypto.so.1.1 || true
+          sudo ldconfig
 
       - name: Download OpenOrbis PS4 Toolchain & LibOrbisPkg CLI
         run: |
@@ -217,7 +227,6 @@ jobs:
           clang --target=x86_64-pc-freebsd12-elf -fPIC -funwind-tables -O2 -I"$OO_INC" -c main.c -o main.o
           ld.lld -m elf_x86_64 -pie --script "$LINK_SCRIPT" --eh-frame-hdr -o eboot.elf "$CRT1_OBJ" main.o -L"$OO_LIB" -lc -lkernel || true
 
-          # Wrap ELF into an FSELF container (avoids create-fself Go nil-pointer panic on v0.5.4)
           python3 - <<'PY'
           import os, struct
           elf_path = "eboot.elf" if os.path.exists("eboot.elf") else "main.o"
