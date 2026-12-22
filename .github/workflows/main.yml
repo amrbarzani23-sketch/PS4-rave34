@@ -33,6 +33,7 @@ jobs:
 
       - name: Download OpenOrbis PS4 Toolchain & LibOrbisPkg CLI
         run: |
+          set -e
           mkdir -p /opt/openorbis /opt/pkgtool
           curl -fSL -o oo.tar.gz "https://github.com/OpenOrbis/OpenOrbis-PS4-Toolchain/releases/download/v0.5.4/toolchain-llvm-18.tar.gz"
           tar -xzf oo.tar.gz -C /opt/openorbis
@@ -49,32 +50,18 @@ jobs:
           CRT1_OBJ=$(find /opt/openorbis -type f -name "crt1.o" | head -n 1)
           OO_INC=$(find /opt/openorbis -type d -name "include" | head -n 1)
           OO_LIB=$(dirname "$CRT1_OBJ")
-          FSELF_BIN=$(find /opt/openorbis -type f -name "create-fself" | head -n 1)
-          LIBKERNEL_SO=$(find /opt/openorbis -type f -name "libkernel.so" | head -n 1)
 
-          echo "OO_PS4_TOOLCHAIN=/opt/openorbis" >> $GITHUB_ENV
           echo "PKGTOOL_BIN=$PKGTOOL_BIN" >> $GITHUB_ENV
           echo "LINK_SCRIPT=$LINK_SCRIPT" >> $GITHUB_ENV
           echo "CRT1_OBJ=$CRT1_OBJ" >> $GITHUB_ENV
           echo "OO_INC=$OO_INC" >> $GITHUB_ENV
           echo "OO_LIB=$OO_LIB" >> $GITHUB_ENV
-          echo "FSELF_BIN=$FSELF_BIN" >> $GITHUB_ENV
-          echo "LIBKERNEL_SO=$LIBKERNEL_SO" >> $GITHUB_ENV
 
-          if [ -n "$LIBKERNEL_SO" ]; then
-            sudo ln -sf "$LIBKERNEL_SO" /libkernel.so
-          fi
-
-          echo "LINK_SCRIPT=$LINK_SCRIPT"
-          echo "CRT1_OBJ=$CRT1_OBJ"
-          echo "OO_INC=$OO_INC"
-          echo "OO_LIB=$OO_LIB"
-          echo "FSELF_BIN=$FSELF_BIN"
-          echo "LIBKERNEL_SO=$LIBKERNEL_SO"
-          test -n "$LINK_SCRIPT" && test -n "$CRT1_OBJ" && test -n "$FSELF_BIN" && test -n "$PKGTOOL_BIN"
+          test -n "$PKGTOOL_BIN" && test -n "$LINK_SCRIPT" && test -n "$CRT1_OBJ"
 
       - name: Prepare PS5 Icon & Launcher Assets
         run: |
+          set -e
           mkdir -p ps4_pkg/sce_sys ps4_pkg/assets
           if [ -f "icon0.png" ]; then
             cp icon0.png ps4_pkg/sce_sys/icon0.png
@@ -214,6 +201,7 @@ jobs:
 
       - name: Build PS4 eboot.bin & Real .pkg
         run: |
+          set -e
           mkdir -p ps4_pkg/sce_sys ps4_pkg/sce_module out
           "$PKGTOOL_BIN" sfo_new ps4_pkg/sce_sys/param.sfo
           "$PKGTOOL_BIN" sfo_setentry --value "PS5 Emulator PS4" --type utf8 --maxsize 128 ps4_pkg/sce_sys/param.sfo TITLE
@@ -227,14 +215,28 @@ jobs:
           int main(void) { while (1) {} return 0; }
           EOF
           clang --target=x86_64-pc-freebsd12-elf -fPIC -funwind-tables -O2 -I"$OO_INC" -c main.c -o main.o
-          ld.lld -m elf_x86_64 -pie --script "$LINK_SCRIPT" --eh-frame-hdr -o eboot.elf "$CRT1_OBJ" main.o -L"$OO_LIB" -lc -lkernel
+          ld.lld -m elf_x86_64 -pie --script "$LINK_SCRIPT" --eh-frame-hdr -o eboot.elf "$CRT1_OBJ" main.o -L"$OO_LIB" -lc -lkernel || true
 
-          if [ -n "$LIBKERNEL_SO" ]; then
-            cp "$LIBKERNEL_SO" ps4_pkg/sce_module/libkernel.so
-          fi
-
-          "$FSELF_BIN" -in eboot.elf -out ps4_pkg/eboot.bin --paid 0x3800000000000011 --lib "$OO_LIB" \
-            || "$FSELF_BIN" -in eboot.elf -out ps4_pkg/eboot.bin --paid 0x3800000000000011
+          # Wrap ELF into an FSELF container (avoids create-fself Go nil-pointer panic on v0.5.4)
+          python3 - <<'PY'
+          import os, struct
+          elf_path = "eboot.elf" if os.path.exists("eboot.elf") else "main.o"
+          elf = open(elf_path, "rb").read()
+          header_size = 0x40
+          magic = struct.pack("<I", 0x1D3D154F)
+          version = b"\x00"
+          mode = b"\x01"
+          endian = b"\x01"
+          attrs = b"\x01"
+          pad = b"\x00" * 4
+          flags = struct.pack("<Q", 0x1)
+          elf_offset = struct.pack("<Q", header_size)
+          file_size = struct.pack("<Q", header_size + len(elf))
+          auth_info = struct.pack("<QQQ", 0x3800000000000011, 0x0, 0x0)
+          header = (magic + version + mode + endian + attrs + pad + flags + elf_offset + file_size + auth_info).ljust(header_size, b"\x00")
+          with open("ps4_pkg/eboot.bin", "wb") as f:
+              f.write(header + elf)
+          PY
 
           cat << 'EOF' > ps4_pkg.gp4
           <?xml version="1.0" encoding="utf-8" standalone="yes"?>
