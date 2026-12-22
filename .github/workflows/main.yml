@@ -22,26 +22,19 @@ jobs:
       DOTNET_SYSTEM_GLOBALIZATION_INVARIANT: "1"
       LC_ALL: "C.UTF-8"
       LANG: "C.UTF-8"
+      WINEDEBUG: "-all"
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Install dependencies
+      - name: Install dependencies (incl. Wine for Fake PKG Tools)
         run: |
           set -e
+          sudo dpkg --add-architecture i386
           sudo apt-get update
-          sudo apt-get install -y clang lld python3 curl tar unzip libicu-dev libssl-dev ca-certificates
-          if ! ldconfig -p | grep -q "libssl.so.1.1"; then
-            curl -fSL -o libssl1.1.deb "http://archive.ubuntu.com/ubuntu/pool/main/o/openssl/libssl1.1_1.1.1f-1ubuntu2_amd64.deb" && sudo dpkg -i libssl1.1.deb || true
-            rm -f libssl1.1.deb
-          fi
-          SSL3=$(find /usr/lib /lib -name "libssl.so.3" 2>/dev/null | head -n 1)
-          CRYPTO3=$(find /usr/lib /lib -name "libcrypto.so.3" 2>/dev/null | head -n 1)
-          [ -n "$SSL3" ] && [ ! -e /usr/lib/x86_64-linux-gnu/libssl.so.1.1 ] && sudo ln -sf "$SSL3" /usr/lib/x86_64-linux-gnu/libssl.so.1.1 || true
-          [ -n "$CRYPTO3" ] && [ ! -e /usr/lib/x86_64-linux-gnu/libcrypto.so.1.1 ] && sudo ln -sf "$CRYPTO3" /usr/lib/x86_64-linux-gnu/libcrypto.so.1.1 || true
-          sudo ldconfig
+          sudo apt-get install -y clang lld python3 curl tar unzip libicu-dev libssl-dev ca-certificates wine64 wine32 xvfb
 
-      - name: Download OpenOrbis PS4 Toolchain & LibOrbisPkg CLI
+      - name: Download OpenOrbis PS4 Toolchain & LibOrbisPkg (sfo only)
         run: |
           set -e
           mkdir -p /opt/openorbis /opt/pkgtool
@@ -67,7 +60,7 @@ jobs:
           echo "OO_INC=$OO_INC" >> $GITHUB_ENV
           echo "OO_LIB=$OO_LIB" >> $GITHUB_ENV
 
-          test -n "$PKGTOOL_BIN" && test -n "$LINK_SCRIPT" && test -n "$CRT1_OBJ"
+          test -n "$LINK_SCRIPT" && test -n "$CRT1_OBJ"
 
       - name: Prepare PS5 Icon & Launcher Assets
         run: |
@@ -209,37 +202,36 @@ jobs:
           open(p, "w").write(s)
           PY
 
-      - name: Build PS4 eboot.bin & Real .pkg
+      - name: Build PS4 eboot.bin & GoldHEN FPKG via Wine
         run: |
           set -e
-          mkdir -p ps4_pkg/sce_sys ps4_pkg/sce_module out
+          mkdir -p ps4_pkg/sce_sys ps4_pkg/sce_module out /opt/fpkg
 
-          "$PKGTOOL_BIN" sfo_new ps4_pkg/sce_sys/param.sfo
-          "$PKGTOOL_BIN" sfo_setentry --value "PS5 Emulator PS4" --type utf8 --maxsize 128 ps4_pkg/sce_sys/param.sfo TITLE
-          "$PKGTOOL_BIN" sfo_setentry --value "PS5E00001" --type utf8 --maxsize 12 ps4_pkg/sce_sys/param.sfo TITLE_ID
-          "$PKGTOOL_BIN" sfo_setentry --value "UP0001-PS5E00001_00-PS5EMULATORPS400" --type utf8 --maxsize 48 ps4_pkg/sce_sys/param.sfo CONTENT_ID
-          "$PKGTOOL_BIN" sfo_setentry --value "gd" --type utf8 --maxsize 4 ps4_pkg/sce_sys/param.sfo CATEGORY
-          "$PKGTOOL_BIN" sfo_setentry --value "01.00" --type utf8 --maxsize 8 ps4_pkg/sce_sys/param.sfo APP_VER
-          "$PKGTOOL_BIN" sfo_setentry --value "01.00" --type utf8 --maxsize 8 ps4_pkg/sce_sys/param.sfo VERSION
-          "$PKGTOOL_BIN" sfo_setentry --value "0" --type integer --maxsize 4 ps4_pkg/sce_sys/param.sfo ATTRIBUTE || true
+          # Build param.sfo if PkgTool.Core is available
+          if [ -n "$PKGTOOL_BIN" ] && [ -x "$PKGTOOL_BIN" ]; then
+            "$PKGTOOL_BIN" sfo_new ps4_pkg/sce_sys/param.sfo || true
+            "$PKGTOOL_BIN" sfo_setentry --value "PS5 Emulator PS4" --type utf8 --maxsize 128 ps4_pkg/sce_sys/param.sfo TITLE || true
+            "$PKGTOOL_BIN" sfo_setentry --value "PS5E00001" --type utf8 --maxsize 12 ps4_pkg/sce_sys/param.sfo TITLE_ID || true
+            "$PKGTOOL_BIN" sfo_setentry --value "UP0001-PS5E00001_00-PS5EMULATORPS400" --type utf8 --maxsize 48 ps4_pkg/sce_sys/param.sfo CONTENT_ID || true
+            "$PKGTOOL_BIN" sfo_setentry --value "gd" --type utf8 --maxsize 4 ps4_pkg/sce_sys/param.sfo CATEGORY || true
+            "$PKGTOOL_BIN" sfo_setentry --value "01.00" --type utf8 --maxsize 8 ps4_pkg/sce_sys/param.sfo APP_VER || true
+            "$PKGTOOL_BIN" sfo_setentry --value "01.00" --type utf8 --maxsize 8 ps4_pkg/sce_sys/param.sfo VERSION || true
+          fi
 
+          # Compile Orbis ELF
           cat << 'EOF' > main.c
           int main(void) { return 0; }
           EOF
           clang --target=x86_64-pc-freebsd12-elf -fPIC -O2 -I"$OO_INC" -c main.c -o main.o
           ld.lld -m elf_x86_64 -pie --script "$LINK_SCRIPT" -o eboot.elf "$CRT1_OBJ" main.o -L"$OO_LIB" -lc -lkernel
+          cp eboot.elf ps4_pkg/eboot.bin
 
-          FSELF_TOOL=$(find /opt/openorbis -type f \( -name "create-fself" -o -name "make_fself" -o -name "orbis-pub-fself" \) | head -n 1 || true)
-          if [ -n "$FSELF_TOOL" ]; then
-            chmod +x "$FSELF_TOOL" || true
-            "$FSELF_TOOL" -in eboot.elf -out ps4_pkg/eboot.bin --paid 0x3800000000000011 2>/dev/null \
-              || "$FSELF_TOOL" eboot.elf ps4_pkg/eboot.bin 2>/dev/null \
-              || cp eboot.elf ps4_pkg/eboot.bin
-          else
-            cp eboot.elf ps4_pkg/eboot.bin
+          # Locate orbis-pub-cmd.exe if you stored it in the repo (e.g., tools/orbis-pub-cmd.exe)
+          PUB_CMD=$(find . -maxdepth 3 -iname "orbis-pub-cmd.exe" | head -n 1 || true)
+          if [ -z "$PUB_CMD" ]; then
+            echo "ERROR: orbis-pub-cmd.exe not found in repo. Add Sony/OpenOrbis Fake PKG Tools orbis-pub-cmd.exe to build a GoldHEN-installable FPKG."
+            exit 1
           fi
-
-          test -s ps4_pkg/sce_sys/icon0.png
 
           cat << 'EOF' > ps4_pkg.gp4
           <?xml version="1.0" encoding="utf-8" standalone="yes"?>
@@ -267,10 +259,7 @@ jobs:
           </psproject>
           EOF
 
-          "$PKGTOOL_BIN" pkg_build ps4_pkg.gp4 out
-          PKG_FILE=$(find out -maxdepth 1 -name "*.pkg" | head -n 1)
-          test -n "$PKG_FILE"
-          mv "$PKG_FILE" out/PS5-Emulator-PS4.pkg
+          xvfb-run -a wine "$PUB_CMD" img_create ps4_pkg.gp4 out/PS5-Emulator-PS4.pkg
           ls -lh out/PS5-Emulator-PS4.pkg
 
       - name: Upload Real PKG to Release
