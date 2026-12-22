@@ -18,6 +18,10 @@ permissions:
 jobs:
   build-ps4-pkg:
     runs-on: ubuntu-latest
+    env:
+      DOTNET_SYSTEM_GLOBALIZATION_INVARIANT: "1"
+      LC_ALL: "C.UTF-8"
+      LANG: "C.UTF-8"
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -25,7 +29,7 @@ jobs:
       - name: Install dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y clang lld python3 curl tar unzip
+          sudo apt-get install -y clang lld python3 curl tar unzip libicu-dev
 
       - name: Download OpenOrbis PS4 Toolchain & LibOrbisPkg CLI
         run: |
@@ -42,7 +46,6 @@ jobs:
           chmod +x "$PKGTOOL_BIN" || true
           echo "OO_PS4_TOOLCHAIN=/opt/openorbis" >> $GITHUB_ENV
           echo "PKGTOOL_BIN=$PKGTOOL_BIN" >> $GITHUB_ENV
-          ls -la /opt/openorbis /opt/pkgtool
 
       - name: Prepare PS5 Icon & Launcher Assets
         run: |
@@ -91,77 +94,33 @@ jobs:
               color: #fff; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
               height: 100vh; overflow: hidden; display: flex; flex-direction: column;
             }
-            .hud {
-              display: flex; justify-content: space-between; align-items: center;
-              padding: 18px 34px; font-size: 16px; color: rgba(255,255,255,0.9);
-            }
-            .stats {
-              display: flex; gap: 14px; background: rgba(0,0,0,0.5);
-              padding: 6px 14px; border-radius: 20px; border: 1px solid rgba(255,255,255,0.18);
-              font-weight: 700; font-size: 14px;
-            }
-            .tiles {
-              display: flex; gap: 22px; padding: 30px 44px; align-items: center; overflow-x: auto;
-            }
-            .tile {
-              width: 160px; height: 160px; border-radius: 24px;
-              background: linear-gradient(145deg, #1b2a4a, #0b1324);
-              border: 2px solid rgba(255,255,255,0.12);
-              display: flex; align-items: center; justify-content: center;
-              font-weight: 700; font-size: 16px; text-align: center; padding: 12px;
-              transition: transform 0.15s ease, border-color 0.15s ease, box-shadow 0.15s ease;
-              cursor: pointer; will-change: transform;
-            }
-            .tile.active {
-              transform: scale(1.12); border-color: #60a5fa;
-              box-shadow: 0 0 28px rgba(96,165,250,0.65);
-            }
-            #stage {
-              flex: 1; margin: 0 44px 24px; border-radius: 18px; overflow: hidden;
-              border: 1px solid rgba(255,255,255,0.14); background: #02050c; display: none;
-            }
+            .hud { display: flex; justify-content: space-between; align-items: center; padding: 18px 34px; font-size: 16px; }
+            .stats { display: flex; gap: 14px; background: rgba(0,0,0,0.5); padding: 6px 14px; border-radius: 20px; border: 1px solid rgba(255,255,255,0.18); font-weight: 700; font-size: 14px; }
+            .tiles { display: flex; gap: 22px; padding: 30px 44px; align-items: center; overflow-x: auto; }
+            .tile { width: 160px; height: 160px; border-radius: 24px; background: linear-gradient(145deg, #1b2a4a, #0b1324); border: 2px solid rgba(255,255,255,0.12); display: flex; align-items: center; justify-content: center; font-weight: 700; font-size: 16px; text-align: center; padding: 12px; cursor: pointer; }
+            .tile.active { transform: scale(1.12); border-color: #60a5fa; box-shadow: 0 0 28px rgba(96,165,250,0.65); }
+            #stage { flex: 1; margin: 0 44px 24px; border-radius: 18px; overflow: hidden; border: 1px solid rgba(255,255,255,0.14); background: #02050c; display: none; }
             #stage iframe { width: 100%; height: 100%; border: 0; }
-            #menu, #accountModal {
-              position: fixed; right: 26px; bottom: 26px; width: 310px;
-              background: rgba(6,12,26,0.96); border: 1px solid #3b82f6;
-              border-radius: 18px; padding: 16px; display: none;
-              box-shadow: 0 12px 40px rgba(0,0,0,0.75); z-index: 20;
-            }
+            #menu, #accountModal { position: fixed; right: 26px; bottom: 26px; width: 310px; background: rgba(6,12,26,0.96); border: 1px solid #3b82f6; border-radius: 18px; padding: 16px; display: none; z-index: 20; }
             #accountModal { left: 50%; top: 50%; right: auto; bottom: auto; transform: translate(-50%,-50%); }
             #menu.open, #accountModal.open { display: block; }
-            .btn {
-              width: 100%; padding: 9px 12px; margin: 6px 0; border-radius: 10px;
-              border: none; background: rgba(255,255,255,0.12); color: #fff;
-              font-weight: 600; text-align: left; cursor: pointer;
-            }
+            .btn { width: 100%; padding: 9px 12px; margin: 6px 0; border-radius: 10px; border: none; background: rgba(255,255,255,0.12); color: #fff; font-weight: 600; text-align: left; cursor: pointer; }
             .btn:hover { background: #2563eb; }
-            input {
-              width: 100%; padding: 9px 10px; margin: 6px 0; border-radius: 8px;
-              border: 1px solid rgba(255,255,255,0.2); background: #0b1324; color: #fff;
-            }
+            input { width: 100%; padding: 9px 10px; margin: 6px 0; border-radius: 8px; border: 1px solid rgba(255,255,255,0.2); background: #0b1324; color: #fff; }
           </style>
           </head>
           <body>
             <div class="hud">
               <div><strong>PS5 Emulator PS4</strong> &nbsp;|&nbsp; <span id="profileBadge">Guest</span></div>
-              <div class="stats">
-                <span id="fps">FPS: 60</span>
-                <span id="ms">MS: 16.0ms</span>
-                <span id="mode">Clean Smooth</span>
-              </div>
+              <div class="stats"><span id="fps">FPS: 60</span><span id="ms">MS: 16.0ms</span><span id="mode">Clean Smooth</span></div>
             </div>
-
             <div class="tiles" id="tiles">
               <div class="tile active" data-action="launch">Launch Hub</div>
               <div class="tile" data-action="account">Local Account</div>
               <div class="tile" data-action="menu">PS4 Menu</div>
               <div class="tile" data-action="home">Dashboard</div>
             </div>
-
-            <div id="stage">
-              <iframe id="hubFrame" sandbox="allow-scripts allow-same-origin allow-forms"></iframe>
-            </div>
-
+            <div id="stage"><iframe id="hubFrame" sandbox="allow-scripts allow-same-origin allow-forms"></iframe></div>
             <div id="accountModal">
               <h3>Create / Switch Local Account</h3>
               <input id="accName" placeholder="Username (saved locally)">
@@ -169,7 +128,6 @@ jobs:
               <button class="btn" onclick="saveAccount()">Save Account</button>
               <button class="btn" onclick="closeAccount()">Close</button>
             </div>
-
             <div id="menu">
               <h3>PS4 Quick Menu</h3>
               <button class="btn" onclick="toggleStats()">Toggle FPS / MS</button>
@@ -177,55 +135,28 @@ jobs:
               <button class="btn" onclick="goHome()">Back to Dashboard</button>
               <button class="btn" onclick="toggleMenu(false)">Close</button>
             </div>
-
             <script>
               const TARGET_URL = "__TARGET_URL__";
               window.open = function(url) { loadInFrame(url || TARGET_URL); return null; };
-
-              const stage = document.getElementById("stage");
-              const frame = document.getElementById("hubFrame");
-              const tiles = Array.from(document.querySelectorAll(".tile"));
+              const stage = document.getElementById("stage"), frame = document.getElementById("hubFrame"), tiles = Array.from(document.querySelectorAll(".tile"));
               let idx = 0;
-
-              function loadInFrame(url) {
-                stage.style.display = "block";
-                frame.src = url;
-              }
+              function loadInFrame(url) { stage.style.display = "block"; frame.src = url; }
               function goHome() { stage.style.display = "none"; toggleMenu(false); }
-              function toggleMenu(force) {
-                const m = document.getElementById("menu");
-                if (typeof force === "boolean") m.classList.toggle("open", force);
-                else m.classList.toggle("open");
-              }
+              function toggleMenu(f) { const m = document.getElementById("menu"); m.classList.toggle("open", typeof f === "boolean" ? f : !m.classList.contains("open")); }
               function openAccount() { toggleMenu(false); document.getElementById("accountModal").classList.add("open"); }
               function closeAccount() { document.getElementById("accountModal").classList.remove("open"); }
               function saveAccount() {
                 const name = (document.getElementById("accName").value || "Player").trim();
                 const tag = (document.getElementById("accTag").value || "PS5").trim();
                 localStorage.setItem("ps5_local_acc", JSON.stringify({ name, tag }));
-                renderAccount();
-                closeAccount();
+                renderAccount(); closeAccount();
               }
               function renderAccount() {
-                try {
-                  const d = JSON.parse(localStorage.getItem("ps5_local_acc") || "null");
-                  if (d) document.getElementById("profileBadge").textContent = d.name + " #" + d.tag;
-                } catch (_) {}
+                try { const d = JSON.parse(localStorage.getItem("ps5_local_acc") || "null"); if (d) document.getElementById("profileBadge").textContent = d.name + " #" + d.tag; } catch (_) {}
               }
-              function toggleStats() {
-                const s = document.querySelector(".stats");
-                s.style.display = s.style.display === "none" ? "flex" : "none";
-              }
-              function runAction(act) {
-                if (act === "launch") loadInFrame(TARGET_URL);
-                if (act === "account") openAccount();
-                if (act === "menu") toggleMenu();
-                if (act === "home") goHome();
-              }
-              function setActive(i) {
-                idx = (i + tiles.length) % tiles.length;
-                tiles.forEach((t, n) => t.classList.toggle("active", n === idx));
-              }
+              function toggleStats() { const s = document.querySelector(".stats"); s.style.display = s.style.display === "none" ? "flex" : "none"; }
+              function runAction(act) { if (act === "launch") loadInFrame(TARGET_URL); if (act === "account") openAccount(); if (act === "menu") toggleMenu(); if (act === "home") goHome(); }
+              function setActive(i) { idx = (i + tiles.length) % tiles.length; tiles.forEach((t, n) => t.classList.toggle("active", n === idx)); }
               tiles.forEach((t, i) => t.onclick = () => { setActive(i); runAction(t.dataset.action); });
               window.addEventListener("keydown", (e) => {
                 if (e.key === "ArrowRight") setActive(idx + 1);
@@ -233,12 +164,10 @@ jobs:
                 if (e.key === "Enter") runAction(tiles[idx].dataset.action);
                 if (e.key === "m" || e.key === "M" || e.key === "Escape") toggleMenu();
               });
-
               renderAccount();
               let frames = 0, last = performance.now();
               function tick(now) {
-                frames++;
-                const dt = now - last;
+                frames++; const dt = now - last;
                 if (dt >= 500) {
                   document.getElementById("fps").textContent = "FPS: " + Math.round((frames * 1000) / dt);
                   document.getElementById("ms").textContent = "MS: " + (dt / frames).toFixed(1) + "ms";
