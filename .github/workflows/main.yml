@@ -22,7 +22,7 @@ on:
       data_own:
         description: DATA_OWN / Data Owner value
         required: true
-        default: "0"
+        default: "5"
 
 permissions:
   contents: write
@@ -82,8 +82,6 @@ jobs:
             sudo dpkg --add-architecture i386
             sudo apt-get update -qq
             sudo apt-get install -qq -y wine64 wine32 xvfb
-          else
-            echo "No orbis-pub-cmd.exe in repo; skipping Wine install to save ~3-4m."
           fi
 
       - name: Resolve toolchain paths
@@ -106,13 +104,14 @@ jobs:
           } >> "$GITHUB_ENV"
 
       - name: Build URL-Only eboot.bin, param.sfo, and PKG
+        env:
+          TARGET_URL_VAL: ${{ inputs.target_url }}
+          TITLE_ID_VAL: ${{ inputs.title_id }}
+          CONTENT_ID_VAL: ${{ inputs.content_id }}
+          DATA_OWN_VAL: ${{ inputs.data_own }}
         run: |
           set -e
           mkdir -p ps4_pkg/sce_sys ps4_pkg/sce_module out
-
-          TITLE_ID="${{ inputs.title_id }}"
-          CONTENT_ID="${{ inputs.content_id }}"
-          DATA_OWN="${{ inputs.data_own }}"
 
           if [ -f "icon0.png" ]; then
             cp icon0.png ps4_pkg/sce_sys/icon0.png
@@ -148,31 +147,26 @@ jobs:
 
           if [ -n "$PKGTOOL_BIN" ] && [ -x "$PKGTOOL_BIN" ]; then
             "$PKGTOOL_BIN" sfo_new ps4_pkg/sce_sys/param.sfo || true
-            "$PKGTOOL_BIN" sfo_setentry --value "PS5 Emulator PS4" --type utf8 --maxsize 128 ps4_pkg/sce_sys/param.sfo TITLE || true
-            "$PKGTOOL_BIN" sfo_setentry --value "$TITLE_ID" --type utf8 --maxsize 12 ps4_pkg/sce_sys/param.sfo TITLE_ID || true
-            "$PKGTOOL_BIN" sfo_setentry --value "$CONTENT_ID" --type utf8 --maxsize 48 ps4_pkg/sce_sys/param.sfo CONTENT_ID || true
+            "$PKGTOOL_BIN" sfo_setentry --value "PS5 Emulator PS4 [gd]" --type utf8 --maxsize 128 ps4_pkg/sce_sys/param.sfo TITLE || true
+            "$PKGTOOL_BIN" sfo_setentry --value "$TITLE_ID_VAL" --type utf8 --maxsize 12 ps4_pkg/sce_sys/param.sfo TITLE_ID || true
+            "$PKGTOOL_BIN" sfo_setentry --value "$CONTENT_ID_VAL" --type utf8 --maxsize 48 ps4_pkg/sce_sys/param.sfo CONTENT_ID || true
             "$PKGTOOL_BIN" sfo_setentry --value "gd" --type utf8 --maxsize 4 ps4_pkg/sce_sys/param.sfo CATEGORY || true
             "$PKGTOOL_BIN" sfo_setentry --value "01.00" --type utf8 --maxsize 8 ps4_pkg/sce_sys/param.sfo APP_VER || true
             "$PKGTOOL_BIN" sfo_setentry --value "01.00" --type utf8 --maxsize 8 ps4_pkg/sce_sys/param.sfo VERSION || true
-            "$PKGTOOL_BIN" sfo_setentry --value "$DATA_OWN" --type integer --maxsize 4 ps4_pkg/sce_sys/param.sfo DATA_OWN || true
+            "$PKGTOOL_BIN" sfo_setentry --value "$DATA_OWN_VAL" --type integer --maxsize 4 ps4_pkg/sce_sys/param.sfo DATA_OWN || true
           fi
 
           python3 - <<'PY'
           import json, os
-          url = json.dumps(os.environ.get("TARGET_URL_VAL", "${{ inputs.target_url }}"))
-          title_id = json.dumps(os.environ.get("TITLE_ID_VAL", "${{ inputs.title_id }}"))
-          content_id = json.dumps(os.environ.get("CONTENT_ID_VAL", "${{ inputs.content_id }}"))
-          data_own = json.dumps(os.environ.get("DATA_OWN_VAL", "${{ inputs.data_own }}"))
+          url = json.dumps(os.environ["TARGET_URL_VAL"])
+          title_id = json.dumps(os.environ["TITLE_ID_VAL"])
+          content_id = json.dumps(os.environ["CONTENT_ID_VAL"])
           open("main.c", "w").write(f"""#include <stddef.h>
           int main(void) {{
             const char *target_url = {url};
             const char *title_id = {title_id};
             const char *content_id = {content_id};
-            const char *data_own = {data_own};
-            (void)target_url;
-            (void)title_id;
-            (void)content_id;
-            (void)data_own;
+            (void)target_url; (void)title_id; (void)content_id;
             return 0;
           }}
           """)
@@ -190,7 +184,7 @@ jobs:
 
           python3 - <<'PY'
           import os
-          content_id = os.environ.get("CONTENT_ID_VAL", "${{ inputs.content_id }}")
+          content_id = os.environ["CONTENT_ID_VAL"]
           gp4 = f"""<?xml version="1.0" encoding="utf-8" standalone="yes"?>
           <psproject fmt="gp4" version="1000">
             <volume>
@@ -218,11 +212,6 @@ jobs:
 
           xvfb-run -a wine "$PUB_CMD" img_create ps4_pkg.gp4 out/PS5-Emulator-PS4.pkg
           ls -lh out/PS5-Emulator-PS4.pkg
-        env:
-          TARGET_URL_VAL: ${{ inputs.target_url }}
-          TITLE_ID_VAL: ${{ inputs.title_id }}
-          CONTENT_ID_VAL: ${{ inputs.content_id }}
-          DATA_OWN_VAL: ${{ inputs.data_own }}
 
       - name: Upload PKG Only
         uses: softprops/action-gh-release@v2
