@@ -11,6 +11,18 @@ on:
         description: Target URL
         required: true
         default: https://www.gamesemu.cv/
+      title_id:
+        description: PS4 Title ID (CD/Disc ID)
+        required: true
+        default: PS5E00001
+      content_id:
+        description: PS4 Content ID
+        required: true
+        default: UP0001-PS5E00001_00-PS5EMULATORPS400
+      data_own:
+        description: DATA_OWN / Data Owner value
+        required: true
+        default: "0"
 
 permissions:
   contents: write
@@ -98,6 +110,10 @@ jobs:
           set -e
           mkdir -p ps4_pkg/sce_sys ps4_pkg/sce_module out
 
+          TITLE_ID="${{ inputs.title_id }}"
+          CONTENT_ID="${{ inputs.content_id }}"
+          DATA_OWN="${{ inputs.data_own }}"
+
           if [ -f "icon0.png" ]; then
             cp icon0.png ps4_pkg/sce_sys/icon0.png
           elif [ -f "ps4/icon0.png" ]; then
@@ -133,19 +149,30 @@ jobs:
           if [ -n "$PKGTOOL_BIN" ] && [ -x "$PKGTOOL_BIN" ]; then
             "$PKGTOOL_BIN" sfo_new ps4_pkg/sce_sys/param.sfo || true
             "$PKGTOOL_BIN" sfo_setentry --value "PS5 Emulator PS4" --type utf8 --maxsize 128 ps4_pkg/sce_sys/param.sfo TITLE || true
-            "$PKGTOOL_BIN" sfo_setentry --value "PS5E00001" --type utf8 --maxsize 12 ps4_pkg/sce_sys/param.sfo TITLE_ID || true
-            "$PKGTOOL_BIN" sfo_setentry --value "UP0001-PS5E00001_00-PS5EMULATORPS400" --type utf8 --maxsize 48 ps4_pkg/sce_sys/param.sfo CONTENT_ID || true
+            "$PKGTOOL_BIN" sfo_setentry --value "$TITLE_ID" --type utf8 --maxsize 12 ps4_pkg/sce_sys/param.sfo TITLE_ID || true
+            "$PKGTOOL_BIN" sfo_setentry --value "$CONTENT_ID" --type utf8 --maxsize 48 ps4_pkg/sce_sys/param.sfo CONTENT_ID || true
             "$PKGTOOL_BIN" sfo_setentry --value "gd" --type utf8 --maxsize 4 ps4_pkg/sce_sys/param.sfo CATEGORY || true
             "$PKGTOOL_BIN" sfo_setentry --value "01.00" --type utf8 --maxsize 8 ps4_pkg/sce_sys/param.sfo APP_VER || true
             "$PKGTOOL_BIN" sfo_setentry --value "01.00" --type utf8 --maxsize 8 ps4_pkg/sce_sys/param.sfo VERSION || true
+            "$PKGTOOL_BIN" sfo_setentry --value "$DATA_OWN" --type integer --maxsize 4 ps4_pkg/sce_sys/param.sfo DATA_OWN || true
           fi
 
           python3 - <<'PY'
-          url = "${{ inputs.target_url }}"
+          import json, os
+          url = json.dumps(os.environ.get("TARGET_URL_VAL", "${{ inputs.target_url }}"))
+          title_id = json.dumps(os.environ.get("TITLE_ID_VAL", "${{ inputs.title_id }}"))
+          content_id = json.dumps(os.environ.get("CONTENT_ID_VAL", "${{ inputs.content_id }}"))
+          data_own = json.dumps(os.environ.get("DATA_OWN_VAL", "${{ inputs.data_own }}"))
           open("main.c", "w").write(f"""#include <stddef.h>
           int main(void) {{
-            const char *target_url = {url!r};
+            const char *target_url = {url};
+            const char *title_id = {title_id};
+            const char *content_id = {content_id};
+            const char *data_own = {data_own};
             (void)target_url;
+            (void)title_id;
+            (void)content_id;
+            (void)data_own;
             return 0;
           }}
           """)
@@ -162,13 +189,15 @@ jobs:
           fi
 
           python3 - <<'PY'
-          gp4 = """<?xml version="1.0" encoding="utf-8" standalone="yes"?>
+          import os
+          content_id = os.environ.get("CONTENT_ID_VAL", "${{ inputs.content_id }}")
+          gp4 = f"""<?xml version="1.0" encoding="utf-8" standalone="yes"?>
           <psproject fmt="gp4" version="1000">
             <volume>
               <volume_type>pkg_ps4_app</volume_type>
               <volume_id>PS4VOLUME</volume_id>
               <volume_ts>2026-12-22 12:00:00</volume_ts>
-              <package content_id="UP0001-PS5E00001_00-PS5EMULATORPS400" passcode="00000000000000000000000000000000" storage_type="digital50" app_type="full"/>
+              <package content_id="{content_id}" passcode="00000000000000000000000000000000" storage_type="digital50" app_type="full"/>
               <chunk_info chunk_count="1" scenario_count="1">
                 <chunks><chunk id="0" layer_no="0" label="Chunk #0"/></chunks>
                 <scenarios default_id="0"><scenario id="0" type="sp" initial_chunk_count="1" label="Scenario #0">0</scenario></scenarios>
@@ -189,6 +218,11 @@ jobs:
 
           xvfb-run -a wine "$PUB_CMD" img_create ps4_pkg.gp4 out/PS5-Emulator-PS4.pkg
           ls -lh out/PS5-Emulator-PS4.pkg
+        env:
+          TARGET_URL_VAL: ${{ inputs.target_url }}
+          TITLE_ID_VAL: ${{ inputs.title_id }}
+          CONTENT_ID_VAL: ${{ inputs.content_id }}
+          DATA_OWN_VAL: ${{ inputs.data_own }}
 
       - name: Upload PKG Only
         uses: softprops/action-gh-release@v2
