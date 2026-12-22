@@ -70,8 +70,36 @@ jobs:
           elif [ -f "ps4/icon0.png" ]; then
             cp ps4/icon0.png ps4_pkg/sce_sys/icon0.png
           else
-            echo "ERROR: Put your 512x512 PS5 icon at icon0.png in the repo root."
-            exit 1
+            python3 - <<'PY'
+          import struct, zlib, math
+          def make_ps5_icon(path, w=512, h=512):
+              def chunk(t, d): return struct.pack(">I", len(d)) + t + d + struct.pack(">I", zlib.crc32(t + d) & 0xffffffff)
+              raw = bytearray()
+              cx, cy = w // 2, h // 2
+              for y in range(h):
+                  raw.append(0)
+                  for x in range(w):
+                      d = math.sqrt((x - cx)**2 + (y - cy)**2)
+                      glow = max(0.0, 1.0 - d / 260.0)
+                      r = int(8 + glow * 35)
+                      g = int(20 + glow * 120)
+                      b = int(65 + glow * 190)
+                      # PS5-style stylized P/S ring emblem
+                      ring = abs(d - 155) < 12
+                      bar = (abs(x - (cx - 42)) < 14 and cy - 95 < y < cy + 95)
+                      loop = (math.sqrt((x - (cx + 12))**2 + (y - (cy - 45))**2) < 55 and d > 15)
+                      if ring or bar:
+                          r, g, b = 245, 250, 255
+                      elif loop and abs(math.sqrt((x - (cx + 12))**2 + (y - (cy - 45))**2) - 42) < 13:
+                          r, g, b = 245, 250, 255
+                      raw.extend([min(255, r), min(255, g), min(255, b)])
+              ihdr = struct.pack(">IIBBBBB", w, h, 8, 2, 0, 0, 0)
+              idat = zlib.compress(raw, level=6)
+              png = b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", ihdr) + chunk(b"IDAT", idat) + chunk(b"IEND", b"")
+              with open(path, "wb") as f:
+                  f.write(png)
+          make_ps5_icon("ps4_pkg/sce_sys/icon0.png")
+          PY
           fi
 
           if [ -n "$PKGTOOL_BIN" ] && [ -x "$PKGTOOL_BIN" ]; then
@@ -84,15 +112,18 @@ jobs:
             "$PKGTOOL_BIN" sfo_setentry --value "01.00" --type utf8 --maxsize 8 ps4_pkg/sce_sys/param.sfo VERSION || true
           fi
 
-          cat <<EOF > main.c
-          #include <stddef.h>
-          int sceKernelLoadStartModule(const char*, size_t, const void*, int, const void*, int*);
-          int main(void) {
-            const char *url = "${{ inputs.target_url }}";
-            (void)url;
+          python3 - <<'PY'
+          url = "${{ inputs.target_url }}"
+          code = f"""#include <stddef.h>
+          int main(void) {{
+            const char *target_url = {url!r};
+            (void)target_url;
             return 0;
-          }
-          EOF
+          }}
+          """
+          open("main.c", "w").write(code)
+          PY
+
           clang --target=x86_64-pc-freebsd12-elf -fPIC -O2 -I"$OO_INC" -c main.c -o main.o
           ld.lld -m elf_x86_64 -pie --script "$LINK_SCRIPT" -o eboot.elf "$CRT1_OBJ" main.o -L"$OO_LIB" -lc -lkernel
           cp eboot.elf ps4_pkg/eboot.bin
