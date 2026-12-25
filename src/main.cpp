@@ -5,11 +5,11 @@
 #include <orbis/UserService.h>
 #include <string.h>
 
-int main() {
+int main(void) {
     sceSysmoduleLoadModule(ORBIS_SYSMODULE_COMMON_DIALOG);
     sceSysmoduleLoadModule(ORBIS_SYSMODULE_WEB_BROWSER_DIALOG);
 
-    sceUserServiceInitialize(nullptr);
+    sceUserServiceInitialize(0);
     sceCommonDialogInitialize();
     sceWebBrowserDialogInitialize();
 
@@ -20,15 +20,13 @@ int main() {
     memset(&param, 0, sizeof(param));
     param.size = sizeof(param);
     param.userId = userId;
-    param.mode = ORBIS_WEB_BROWSER_DIALOG_MODE_CUSTOM;
     param.url = "https://rave34.com/";
-    param.option.ime = ORBIS_WEB_BROWSER_DIALOG_OPTION_IME_DEFAULT;
 
     sceWebBrowserDialogOpen(&param);
 
-    while (true) {
+    while (1) {
         sceWebBrowserDialogUpdateStatus();
-        sceKernelUsleep(16666); // ~60Hz poll
+        sceKernelUsleep(16666);
     }
 
     sceWebBrowserDialogTerminate();
