@@ -20,42 +20,25 @@ jobs:
         uses: actions/checkout@v4
 
       - name: Install build tools
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y clang lld make unzip curl git
+        run: sudo apt-get update && sudo apt-get install -y clang lld make unzip curl git
 
       - name: Download OpenOrbis PS4 Toolchain
         run: |
           mkdir -p "$HOME/openorbis"
-          ASSET_URL=$(curl -sL https://api.github.com/repos/OpenOrbis/OpenOrbis-PS4-Toolchain/releases/latest \
-            | grep -oE '"browser_download_url": "[^"]*\.(tar\.gz|zip)"' \
-            | head -n 1 \
-            | cut -d'"' -f4)
-          curl -fL "$ASSET_URL" -o toolchain_archive
-          if echo "$ASSET_URL" | grep -q '\.tar\.gz$'; then
-            tar -xzf toolchain_archive -C "$HOME/openorbis"
-          else
-            unzip -q toolchain_archive -d "$HOME/openorbis"
-          fi
-          rm -f toolchain_archive
-          HEADER_PATH=$(find "$HOME/openorbis" -path "*/include/orbis/libkernel.h" | head -n 1)
-          if [ -z "$HEADER_PATH" ]; then
-            git clone --depth 1 https://github.com/OpenOrbis/OpenOrbis-PS4-Toolchain.git "$HOME/openorbis_src"
-            cp -rn "$HOME/openorbis_src/include" "$HOME/openorbis/"
-            HEADER_PATH=$(find "$HOME/openorbis" -path "*/include/orbis/libkernel.h" | head -n 1)
-          fi
-          TOOLCHAIN_DIR=$(dirname "$(dirname "$(dirname "$HEADER_PATH")")")
-          echo "OO_PS4_TOOLCHAIN=$TOOLCHAIN_DIR" >> "$GITHUB_ENV"
+          URL=$(curl -sL https://api.github.com/repos/OpenOrbis/OpenOrbis-PS4-Toolchain/releases/latest | grep -oE '"browser_download_url": "[^"]*\.(tar\.gz|zip)"' | head -n 1 | cut -d'"' -f4)
+          curl -fL "$URL" -o tc_archive
+          if echo "$URL" | grep -q '\.tar\.gz$'; then tar -xzf tc_archive -C "$HOME/openorbis"; else unzip -q tc_archive -d "$HOME/openorbis"; fi
+          rm -f tc_archive
+          H=$(find "$HOME/openorbis" -path "*/include/orbis/libkernel.h" | head -n 1)
+          if [ -z "$H" ]; then git clone --depth 1 https://github.com/OpenOrbis/OpenOrbis-PS4-Toolchain.git "$HOME/oo_src" && cp -rn "$HOME/oo_src/include" "$HOME/openorbis/" && H=$(find "$HOME/openorbis" -path "*/include/orbis/libkernel.h" | head -n 1); fi
+          echo "OO_PS4_TOOLCHAIN=$(dirname "$(dirname "$(dirname "$H")")")" >> "$GITHUB_ENV"
 
       - name: Build native PS4 eboot.bin & PKG
-        run: |
-          make clean && make
+        run: make clean && make
 
       - name: Locate built PKG
         id: find_pkg
-        run: |
-          PKG_FILE=$(ls *.pkg 2>/dev/null | head -n 1)
-          echo "pkg_path=$PKG_FILE" >> "$GITHUB_OUTPUT"
+        run: echo "pkg_path=$(ls *.pkg 2>/dev/null | head -n 1)" >> "$GITHUB_OUTPUT"
 
       - name: Publish GitHub Release
         if: steps.find_pkg.outputs.pkg_path != ''
