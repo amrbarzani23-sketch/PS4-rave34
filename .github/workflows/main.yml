@@ -1,3 +1,29 @@
+name: Build Drive on Snow PS4 Homebrew PKG
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Release tag (e.g. v1.0.0)"
+        required: true
+        default: "v1.0.0"
+
+permissions:
+  contents: write
+
+jobs:
+  build-ps4-pkg:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install build tools (clang & lld)
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y clang lld make unzip curl
+
       - name: Download OpenOrbis PS4 Toolchain
         run: |
           mkdir -p "$HOME/openorbis"
@@ -16,3 +42,19 @@
           rm -f toolchain_archive
           echo "OO_PS4_TOOLCHAIN=$HOME/openorbis" >> "$GITHUB_ENV"
           ls -la "$HOME/openorbis"
+
+      - name: Build native PS4 eboot.bin & PKG
+        run: |
+          make clean && make
+
+      - name: Locate built PKG
+        id: find_pkg
+        run: |
+          PKG_FILE=$(ls *.pkg | head -n 1)
+          echo "pkg_path=$PKG_FILE" >> $GITHUB_OUTPUT
+
+      - name: Publish GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ inputs.version }}
+          files: ${{ steps.find_pkg.outputs.pkg_path }}
