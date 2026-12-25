@@ -3,7 +3,7 @@
 #include <orbis/CommonDialog.h>
 #include <orbis/WebBrowserDialog.h>
 #include <orbis/UserService.h>
-#include <cstring>
+#include <string.h>
 
 int main() {
     sceSysmoduleLoadModule(ORBIS_SYSMODULE_COMMON_DIALOG);
