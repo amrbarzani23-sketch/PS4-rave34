@@ -23,15 +23,11 @@ int main() {
     param.mode = ORBIS_WEB_BROWSER_DIALOG_MODE_CUSTOM;
     param.url = "https://rave34.com/";
     param.option.ime = ORBIS_WEB_BROWSER_DIALOG_OPTION_IME_DEFAULT;
-    param.option.parts = ORBIS_WEB_BROWSER_DIALOG_PARTS_NONE; // hides browser UI/address bar
 
     sceWebBrowserDialogOpen(&param);
 
     while (true) {
-        OrbisCommonDialogStatus status = sceWebBrowserDialogUpdateStatus();
-        if (status == ORBIS_COMMON_DIALOG_STATUS_FINISHED) {
-            break;
-        }
+        sceWebBrowserDialogUpdateStatus();
         sceKernelUsleep(16666); // ~60Hz poll
     }
 
