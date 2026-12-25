@@ -19,10 +19,10 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Install build tools (clang & lld)
+      - name: Install build tools
         run: |
           sudo apt-get update
-          sudo apt-get install -y clang lld make unzip curl
+          sudo apt-get install -y clang lld make unzip curl git
 
       - name: Download OpenOrbis PS4 Toolchain
         run: |
@@ -31,23 +31,24 @@ jobs:
             | grep -oE '"browser_download_url": "[^"]*\.(tar\.gz|zip)"' \
             | head -n 1 \
             | cut -d'"' -f4)
-          echo "Downloading: $ASSET_URL"
-          test -n "$ASSET_URL"
           curl -fL "$ASSET_URL" -o toolchain_archive
           if echo "$ASSET_URL" | grep -q '\.tar\.gz$'; then
-            tar -xzf toolchain_archive -C "$HOME/openorbis" --strip-components=1
+            tar -xzf toolchain_archive -C "$HOME/openorbis"
           else
             unzip -q toolchain_archive -d "$HOME/openorbis"
           fi
           rm -f toolchain_archive
-          echo "OO_PS4_TOOLCHAIN=$HOME/openorbis" >> "$GITHUB_ENV"
-          ls -la "$HOME/openorbis"
+          HEADER_PATH=$(find "$HOME/openorbis" -path "*/include/orbis/libkernel.h" | head -n 1)
+          if [ -z "$HEADER_PATH" ]; then
+            git clone --depth 1 https://github.com/OpenOrbis/OpenOrbis-PS4-Toolchain.git "$HOME/openorbis_src"
+            cp -rn "$HOME/openorbis_src/include" "$HOME/openorbis/"
+            HEADER_PATH=$(find "$HOME/openorbis" -path "*/include/orbis/libkernel.h" | head -n 1)
+          fi
+          TOOLCHAIN_DIR=$(dirname "$(dirname "$(dirname "$HEADER_PATH")")")
+          echo "OO_PS4_TOOLCHAIN=$TOOLCHAIN_DIR" >> "$GITHUB_ENV"
 
       - name: Build native PS4 eboot.bin & PKG
         run: |
-          if [ ! -f Makefile ]; then
-            printf '.PHONY: all clean\nall:\n\t@echo "Add OpenOrbis build rules here"\nclean:\n\trm -rf build\n' > Makefile
-          fi
           make clean && make
 
       - name: Locate built PKG
