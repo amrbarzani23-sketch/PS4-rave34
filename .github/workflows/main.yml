@@ -123,7 +123,8 @@ jobs:
           \tcp eboot.bin $@
 
           $(TARGET).gp4: $(PKG_DIR)/eboot.bin $(SCE_SYS_DIR)/param.sfo $(SCE_SYS_DIR)/icon0.png
-          \t$(BIN_DIR)/create-gp4 --content-id "$(CONTENT_ID)" --out $@ -files="pkg_layout/eboot.bin pkg_layout/sce_sys/param.sfo pkg_layout/sce_sys/icon0.png"
+          \tpython3 -c 'import os; open("$@","w").write(chr(10).join(["<?xml version=\"1.0\"?>","<psproject fmt=\"gp4\" version=\"1000\">","  <volume>","    <volume_type>pkg_ps4_app</volume_type>","    <volume_id>PS4VOLUME</volume_id>","    <volume_ts>2026-12-26 00:00:00</volume_ts>","    <package content_id=\"$(CONTENT_ID)\" passcode=\"00000000000000000000000000000000\" storage_type=\"digital50\" app_type=\"full\"/>","    <chunk_info chunk_count=\"1\" scenario_count=\"1\">","      <chunks><chunk id=\"0\" layer_no=\"0\" label=\"Chunk0\"/></chunks>","      <scenarios default_id=\"0\"><scenario id=\"0\" initial_chunk_count=\"1\" label=\"Scenario0\">0</scenario></scenarios>","    </chunk_info>","  </volume>","  <files img_no=\"0\">","    <file targ_path=\"eboot.bin\" orig_path=\"pkg_layout/eboot.bin\"/>","    <file targ_path=\"sce_sys/param.sfo\" orig_path=\"pkg_layout/sce_sys/param.sfo\"/>","    <file targ_path=\"sce_sys/icon0.png\" orig_path=\"pkg_layout/sce_sys/icon0.png\"/>","  </files>","  <rootdir>","    <dir targ_name=\"sce_sys\">","      <file targ_name=\"param.sfo\" orig_path=\"pkg_layout/sce_sys/param.sfo\"/>","      <file targ_name=\"icon0.png\" orig_path=\"pkg_layout/sce_sys/icon0.png\"/>","    </dir>","    <file targ_name=\"eboot.bin\" orig_path=\"pkg_layout/eboot.bin\"/>","  </rootdir>","</psproject>"]))'
+          \tcat $@
 
           $(TARGET).pkg: $(TARGET).gp4
           \t$(BIN_DIR)/PkgTool.Core pkg_build $(TARGET).gp4 .
