@@ -75,7 +75,17 @@ jobs:
 
           $(SCE_SYS_DIR)/param.sfo:
           \tmkdir -p $(SCE_SYS_DIR)
-          \t$(BIN_DIR)/PkgTool.Core sfo_create --title "$(TITLE)" --title-id "$(TITLE_ID)" --content-id "$(CONTENT_ID)" --app-type "full" $@
+          \t$(BIN_DIR)/PkgTool.Core sfo_new $@
+          \t$(BIN_DIR)/PkgTool.Core sfo_setentry $@ APP_TYPE --type Integer --maxsize 4 --value 1
+          \t$(BIN_DIR)/PkgTool.Core sfo_setentry $@ APP_VER --type Utf8 --maxsize 8 --value "01.00"
+          \t$(BIN_DIR)/PkgTool.Core sfo_setentry $@ ATTRIBUTE --type Integer --maxsize 4 --value 0
+          \t$(BIN_DIR)/PkgTool.Core sfo_setentry $@ CATEGORY --type Utf8 --maxsize 4 --value "gd"
+          \t$(BIN_DIR)/PkgTool.Core sfo_setentry $@ CONTENT_ID --type Utf8 --maxsize 48 --value "$(CONTENT_ID)"
+          \t$(BIN_DIR)/PkgTool.Core sfo_setentry $@ DOWNLOAD_DATA_SIZE --type Integer --maxsize 4 --value 0
+          \t$(BIN_DIR)/PkgTool.Core sfo_setentry $@ SYSTEM_VER --type Integer --maxsize 4 --value 0
+          \t$(BIN_DIR)/PkgTool.Core sfo_setentry $@ TITLE --type Utf8 --maxsize 128 --value "$(TITLE)"
+          \t$(BIN_DIR)/PkgTool.Core sfo_setentry $@ TITLE_ID --type Utf8 --maxsize 12 --value "$(TITLE_ID)"
+          \t$(BIN_DIR)/PkgTool.Core sfo_setentry $@ VERSION --type Utf8 --maxsize 8 --value "01.00"
 
           $(SCE_SYS_DIR)/icon0.png: $(ICON_SRC)
           \tmkdir -p $(SCE_SYS_DIR)
