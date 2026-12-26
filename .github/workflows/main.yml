@@ -33,6 +33,22 @@ jobs:
           if [ -z "$H" ]; then git clone --depth 1 https://github.com/OpenOrbis/OpenOrbis-PS4-Toolchain.git "$HOME/oo_src" && cp -rn "$HOME/oo_src/include" "$HOME/openorbis/" && H=$(find "$HOME/openorbis" -path "*/include/orbis/libkernel.h" | head -n 1); fi
           echo "OO_PS4_TOOLCHAIN=$(dirname "$(dirname "$(dirname "$H")")")" >> "$GITHUB_ENV"
 
+      - name: Ensure sce_sys/icon0.png exists
+        run: |
+          mkdir -p sce_sys
+          if [ ! -f sce_sys/icon0.png ]; then
+            python3 - <<'PY'
+          import struct, zlib
+          w, h = 512, 512
+          raw = b"".join(b"\x00" + b"\x16\x24\x3d" * w for _ in range(h))
+          def chunk(t, d):
+              return struct.pack(">I", len(d)) + t + d + struct.pack(">I", zlib.crc32(t + d) & 0xffffffff)
+          png = b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", w, h, 8, 2, 0, 0, 0)) + chunk(b"IDAT", zlib.compress(raw)) + chunk(b"IEND", b"")
+          with open("sce_sys/icon0.png", "wb") as f:
+              f.write(png)
+          PY
+          fi
+
       - name: Write tab-safe Makefile & inspect toolchain bins
         run: |
           ls -la "$OO_PS4_TOOLCHAIN/bin/linux" 2>/dev/null || true
