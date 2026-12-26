@@ -100,6 +100,8 @@ jobs:
           PY
 
       - name: Build native PS4 eboot.bin & PKG
+        env:
+          DOTNET_SYSTEM_GLOBALIZATION_INVARIANT: "1"
         run: make clean && make
 
       - name: Locate built PKG
