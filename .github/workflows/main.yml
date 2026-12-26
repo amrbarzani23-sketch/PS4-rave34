@@ -71,7 +71,7 @@ jobs:
           \t$(LD) $(LDFLAGS) $(LIB_DIR)/crt1.o main.o $(LIBS) -o eboot.elf
 
           eboot.bin: eboot.elf
-          \t$(BIN_DIR)/create-fself -in eboot.elf -out eboot.bin --paid 0x3100000000000002
+          \t$(BIN_DIR)/create-fself --in=eboot.elf --eboot=eboot.bin --paid 0x3100000000000002
 
           $(SCE_SYS_DIR)/param.sfo:
           \tmkdir -p $(SCE_SYS_DIR)
@@ -94,7 +94,6 @@ jobs:
           clean:
           \trm -rf main.o eboot.elf eboot.bin $(PKG_DIR) $(TARGET).gp4 $(TARGET).pkg
           """
-          # Dedent 10 leading spaces per line while preserving explicit \t tabs
           lines = [line[10:] if line.startswith("          ") else line for line in makefile.splitlines()]
           with open("Makefile", "w", newline="\n") as f:
               f.write("\n".join(lines) + "\n")
