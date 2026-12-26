@@ -4,9 +4,9 @@ on:
   workflow_dispatch:
     inputs:
       version:
-        description: "Release tag (e.g. v1.0.3)"
+        description: "Release tag (e.g. v1.0.4)"
         required: true
-        default: "v1.0.3"
+        default: "v1.0.4"
 
 permissions:
   contents: write
@@ -19,19 +19,15 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Install build tools & libssl compatibility
+      - name: Install build tools & real OpenSSL 1.1
         run: |
           sudo apt-get update
-          sudo apt-get install -y clang lld make unzip curl git python3 libssl-dev file
-          if ! ldconfig -p | grep -q 'libssl\.so\.1'; then
-            curl -fsSL http://security.ubuntu.com/ubuntu/pool/main/o/openssl/libssl1.1_1.1.1f-1ubuntu2.24_amd64.deb -o /tmp/libssl1.1.deb && sudo dpkg -i /tmp/libssl1.1.deb || true
-          fi
-          LIBSSL_SO=$(find /usr/lib /lib -name "libssl.so*" 2>/dev/null | head -n 1)
-          if [ -n "$LIBSSL_SO" ]; then
-            sudo ln -sf "$LIBSSL_SO" /usr/lib/x86_64-linux-gnu/libssl.so.1.1 2>/dev/null || true
-            sudo ln -sf "$LIBSSL_SO" /usr/lib/x86_64-linux-gnu/libssl.so.1.0.0 2>/dev/null || true
-          fi
-          sudo ldconfig || true
+          sudo apt-get install -y clang lld make unzip curl git python3 file
+          curl -fL "http://nz2.archive.ubuntu.com/ubuntu/pool/main/o/openssl/libssl1.1_1.1.1f-1ubuntu2.24_amd64.deb" -o /tmp/libssl1.1.deb
+          sudo dpkg -i /tmp/libssl1.1.deb
+          rm -f /tmp/libssl1.1.deb
+          sudo ldconfig
+          ls -la /usr/lib/x86_64-linux-gnu/libssl.so.1.1
 
       - name: Download OpenOrbis PS4 Toolchain
         run: |
@@ -74,7 +70,6 @@ jobs:
 
               sceSystemServiceLaunchWebBrowser("https://rave34.com", &param);
 
-              // Keep app alive briefly so the PS4 browser finishes opening
               for (int i = 0; i < 60; i++) {
                   sceKernelUsleep(100000);
               }
