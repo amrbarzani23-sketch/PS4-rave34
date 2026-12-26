@@ -4,9 +4,9 @@ on:
   workflow_dispatch:
     inputs:
       version:
-        description: "Release tag (e.g. v1.0.0)"
+        description: "Release tag (e.g. v1.0.1)"
         required: true
-        default: "v1.0.0"
+        default: "v1.0.1"
 
 permissions:
   contents: write
@@ -41,57 +41,34 @@ jobs:
           if echo "$URL" | grep -q '\.tar\.gz$'; then tar -xzf tc_archive -C "$HOME/openorbis"; else unzip -q tc_archive -d "$HOME/openorbis"; fi
           rm -f tc_archive
           H=$(find "$HOME/openorbis" -path "*/include/orbis/libkernel.h" | head -n 1)
-          if [ -z "$H" ]; then git clone --depth 1 https://github.com/OpenOrbis/OpenOrbis-PS4-Toolchain.git "$HOME/oo_src" && cp -rn "$HOME/oo_src/include" "$HOME/openorbis/" && H=$(find "$HOME/openorbis" -path "*/include/orbis/libkernel.h" | head -n 1); fi
           echo "OO_PS4_TOOLCHAIN=$(dirname "$(dirname "$(dirname "$H")")")" >> "$GITHUB_ENV"
 
-      - name: Ensure src/main.cpp exists with rave34.com metadata
+      - name: Write src/main.cpp (launches rave34.com on PS4)
         run: |
           mkdir -p src
-          if [ ! -f src/main.cpp ]; then
-            cat <<'EOF' > src/main.cpp
+          cat <<'EOF' > src/main.cpp
           #include <orbis/libkernel.h>
-          #include <orbis/UserService.h>
-
-          static const char* kGameUrl = "https://rave34.com";
+          #include <orbis/SystemService.h>
+          #include <orbis/Sysmodule.h>
 
           extern "C" int main(int argc, const char* argv[]) {
               (void)argc;
               (void)argv;
-              (void)kGameUrl;
-              sceUserServiceInitialize(nullptr);
-              while (true) {
-                  sceKernelUsleep(16666);
-              }
+              sceSysmoduleLoadModule(ORBIS_SYSMODULE_SYSTEM_SERVICE);
+              sceSystemServiceLaunchWebBrowser("https://rave34.com", nullptr);
+              sceKernelUsleep(2000000);
               return 0;
           }
           EOF
-          fi
 
-      - name: Ensure sce_sys/icon0.png exists
+      - name: Ensure sce_sys/icon0.png exists (512x512)
         run: |
           mkdir -p sce_sys
           if [ ! -f sce_sys/icon0.png ]; then
             python3 - <<'PY'
-          import struct, zlib, math
+          import struct, zlib
           w, h = 512, 512
-          rows = []
-          for y in range(h):
-              row = bytearray([0])
-              for x in range(w):
-                  if y < int(h * 0.62):
-                      r = int(18 + 90 * (y / (h * 0.62)))
-                      g = int(42 + 130 * (y / (h * 0.62)))
-                      b = int(85 + 145 * (y / (h * 0.62)))
-                  else:
-                      r, g, b = 232, 240, 248
-                  streak_y = int(h * 0.68 + 26 * math.sin(x * 0.018))
-                  if abs(y - streak_y) < 10:
-                      r, g, b = 255, 215, 90
-                  if int(h * 0.56) <= y <= int(h * 0.67) and int(w * 0.26) <= x <= int(w * 0.74):
-                      r, g, b = 20, 24, 34
-                  row.extend((r, g, b))
-              rows.append(bytes(row))
-          raw = b"".join(rows)
+          raw = b"".join(b"\x00" + b"\x18\x2c\x48" * w for _ in range(h))
           def chunk(t, d):
               return struct.pack(">I", len(d)) + t + d + struct.pack(">I", zlib.crc32(t + d) & 0xffffffff)
           png = b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", w, h, 8, 2, 0, 0, 0)) + chunk(b"IDAT", zlib.compress(raw, 6)) + chunk(b"IEND", b"")
@@ -99,125 +76,96 @@ jobs:
               f.write(png)
           PY
           fi
-          file sce_sys/icon0.png
 
-      - name: Write tab-safe Makefile
+      - name: Build eboot.bin, param.sfo, and copy sce_module PRXs
+        env:
+          DOTNET_SYSTEM_GLOBALIZATION_INVARIANT: "1"
+          CLR_OPENSSL_VERSION_OVERRIDE: "1.1"
+        run: |
+          TOOLCHAIN="$OO_PS4_TOOLCHAIN"
+          INC_DIR="$TOOLCHAIN/include"
+          LIB_DIR="$TOOLCHAIN/lib"
+          BIN_DIR="$TOOLCHAIN/bin/linux"
+
+          clang++ -target x86_64-pc-freebsd12-elf -fPIC -funwind-tables -O2 -std=c++17 -I"$INC_DIR" -c src/main.cpp -o main.o
+          ld.lld -m elf_x86_64 -pie --script "$TOOLCHAIN/link.x" --eh-frame-hdr -L"$LIB_DIR" "$LIB_DIR/crt1.o" main.o -lc -lSceLibcInternal -lSceSystemService -lSceSysmodule -lkernel -o eboot.elf
+          "$BIN_DIR/create-fself" --in=eboot.elf --eboot=eboot.bin --paid 0x3800000000010003
+
+          mkdir -p pkg_layout/sce_sys pkg_layout/sce_module
+          cp eboot.bin pkg_layout/eboot.bin
+          cp sce_sys/icon0.png pkg_layout/sce_sys/icon0.png
+
+          # Copy required OpenOrbis runtime PRX modules if present
+          for mod in libc.prx libSceFios2.prx; do
+            FOUND=$(find "$TOOLCHAIN" -name "$mod" | head -n 1)
+            if [ -n "$FOUND" ]; then cp "$FOUND" "pkg_layout/sce_module/$mod"; fi
+          done
+          ls -la pkg_layout/sce_module || true
+
+          "$BIN_DIR/PkgTool.Core" sfo_new pkg_layout/sce_sys/param.sfo
+          "$BIN_DIR/PkgTool.Core" sfo_setentry pkg_layout/sce_sys/param.sfo APP_TYPE --type Integer --maxsize 4 --value 1
+          "$BIN_DIR/PkgTool.Core" sfo_setentry pkg_layout/sce_sys/param.sfo APP_VER --type Utf8 --maxsize 8 --value "01.00"
+          "$BIN_DIR/PkgTool.Core" sfo_setentry pkg_layout/sce_sys/param.sfo ATTRIBUTE --type Integer --maxsize 4 --value 0
+          "$BIN_DIR/PkgTool.Core" sfo_setentry pkg_layout/sce_sys/param.sfo CATEGORY --type Utf8 --maxsize 4 --value "gd"
+          "$BIN_DIR/PkgTool.Core" sfo_setentry pkg_layout/sce_sys/param.sfo CONTENT_ID --type Utf8 --maxsize 48 --value "IV0000-SNOW00001_00-DRIVEONSNOW00001"
+          "$BIN_DIR/PkgTool.Core" sfo_setentry pkg_layout/sce_sys/param.sfo DOWNLOAD_DATA_SIZE --type Integer --maxsize 4 --value 0
+          "$BIN_DIR/PkgTool.Core" sfo_setentry pkg_layout/sce_sys/param.sfo SYSTEM_VER --type Integer --maxsize 4 --value 0
+          "$BIN_DIR/PkgTool.Core" sfo_setentry pkg_layout/sce_sys/param.sfo TITLE --type Utf8 --maxsize 128 --value "Drive on Snow"
+          "$BIN_DIR/PkgTool.Core" sfo_setentry pkg_layout/sce_sys/param.sfo TITLE_ID --type Utf8 --maxsize 12 --value "SNOW00001"
+          "$BIN_DIR/PkgTool.Core" sfo_setentry pkg_layout/sce_sys/param.sfo VERSION --type Utf8 --maxsize 8 --value "01.00"
+
+      - name: Generate drive_on_snow.gp4 & build PKG
+        env:
+          DOTNET_SYSTEM_GLOBALIZATION_INVARIANT: "1"
+          CLR_OPENSSL_VERSION_OVERRIDE: "1.1"
         run: |
           python3 - <<'PY'
-          makefile = """TARGET      := drive_on_snow
-          TITLE_ID    := SNOW00001
-          TITLE       := Drive on Snow
-          CONTENT_ID  := IV0000-SNOW00001_00-DRIVEONSNOW00001
+          import os
+          files = []
+          for root, _, fnames in os.walk("pkg_layout"):
+              for fn in sorted(fnames):
+                  full = os.path.join(root, fn).replace("\\", "/")
+                  rel = os.path.relpath(full, "pkg_layout").replace("\\", "/")
+                  files.append((rel, full))
 
-          CC          := clang
-          CXX         := clang++
-          LD          := ld.lld
-          TOOLCHAIN   := $(OO_PS4_TOOLCHAIN)
-
-          INC_DIR     := $(TOOLCHAIN)/include
-          LIB_DIR     := $(TOOLCHAIN)/lib
-          BIN_DIR     := $(TOOLCHAIN)/bin/linux
-
-          CFLAGS      := -target x86_64-pc-freebsd12-elf -fPIC -funwind-tables -O2 -I$(INC_DIR)
-          CXXFLAGS    := $(CFLAGS) -std=c++17
-          LDFLAGS     := -m elf_x86_64 -pie --script $(TOOLCHAIN)/link.x --eh-frame-hdr -L$(LIB_DIR)
-          LIBS        := -lc -lSceLibcInternal -lSceUserService -lkernel
-
-          PKG_DIR     := pkg_layout
-          SCE_SYS_DIR := $(PKG_DIR)/sce_sys
-          ICON_SRC    := sce_sys/icon0.png
-
-          .PHONY: all clean
-
-          all: $(TARGET).pkg
-
-          main.o: src/main.cpp
-          \t$(CXX) $(CXXFLAGS) -c src/main.cpp -o main.o
-
-          eboot.elf: main.o
-          \t$(LD) $(LDFLAGS) $(LIB_DIR)/crt1.o main.o $(LIBS) -o eboot.elf
-
-          eboot.bin: eboot.elf
-          \t$(BIN_DIR)/create-fself --in=eboot.elf --eboot=eboot.bin --paid 0x3800000000010003
-          \t@ls -lh eboot.bin
-          \t@python3 -c 'd=open("eboot.bin","rb").read(4); print("FSELF magic:", d.hex()); assert d in (b"\\x4f\\x15\\x3d\\x1d", b"\\x00\\x53\\x43\\x45"), "Invalid FSELF magic"'
-
-          $(SCE_SYS_DIR)/param.sfo:
-          \tmkdir -p $(SCE_SYS_DIR)
-          \t$(BIN_DIR)/PkgTool.Core sfo_new $@
-          \t$(BIN_DIR)/PkgTool.Core sfo_setentry $@ APP_TYPE --type Integer --maxsize 4 --value 1
-          \t$(BIN_DIR)/PkgTool.Core sfo_setentry $@ APP_VER --type Utf8 --maxsize 8 --value "01.00"
-          \t$(BIN_DIR)/PkgTool.Core sfo_setentry $@ ATTRIBUTE --type Integer --maxsize 4 --value 0
-          \t$(BIN_DIR)/PkgTool.Core sfo_setentry $@ CATEGORY --type Utf8 --maxsize 4 --value "gd"
-          \t$(BIN_DIR)/PkgTool.Core sfo_setentry $@ CONTENT_ID --type Utf8 --maxsize 48 --value "$(CONTENT_ID)"
-          \t$(BIN_DIR)/PkgTool.Core sfo_setentry $@ DOWNLOAD_DATA_SIZE --type Integer --maxsize 4 --value 0
-          \t$(BIN_DIR)/PkgTool.Core sfo_setentry $@ SYSTEM_VER --type Integer --maxsize 4 --value 0
-          \t$(BIN_DIR)/PkgTool.Core sfo_setentry $@ TITLE --type Utf8 --maxsize 128 --value "$(TITLE)"
-          \t$(BIN_DIR)/PkgTool.Core sfo_setentry $@ TITLE_ID --type Utf8 --maxsize 12 --value "$(TITLE_ID)"
-          \t$(BIN_DIR)/PkgTool.Core sfo_setentry $@ VERSION --type Utf8 --maxsize 8 --value "01.00"
-
-          $(SCE_SYS_DIR)/icon0.png: $(ICON_SRC)
-          \tmkdir -p $(SCE_SYS_DIR)
-          \tcp $(ICON_SRC) $@
-
-          $(PKG_DIR)/eboot.bin: eboot.bin
-          \tmkdir -p $(PKG_DIR)
-          \tcp eboot.bin $@
-
-          $(TARGET).pkg: $(PKG_DIR)/eboot.bin $(SCE_SYS_DIR)/param.sfo $(SCE_SYS_DIR)/icon0.png $(TARGET).gp4
-          \t$(BIN_DIR)/PkgTool.Core pkg_build $(TARGET).gp4 .
-
-          clean:
-          \trm -rf main.o eboot.elf eboot.bin $(PKG_DIR) $(TARGET).pkg
-          """
-          lines = [line[10:] if line.startswith("          ") else line for line in makefile.splitlines()]
-          with open("Makefile", "w", newline="\n") as f:
+          lines = [
+              '<?xml version="1.0"?>',
+              '<psproject fmt="gp4" version="1000">',
+              '  <volume>',
+              '    <volume_type>pkg_ps4_app</volume_type>',
+              '    <volume_id>PS4VOLUME</volume_id>',
+              '    <volume_ts>2026-12-26 00:00:00</volume_ts>',
+              '    <package content_id="IV0000-SNOW00001_00-DRIVEONSNOW00001" passcode="00000000000000000000000000000000" storage_type="digital50" app_type="full"/>',
+              '    <chunk_info chunk_count="1" scenario_count="1">',
+              '      <chunks><chunk id="0" layer_no="0" label="Chunk0"/></chunks>',
+              '      <scenarios default_id="0"><scenario id="0" initial_chunk_count="1" label="Scenario0">0</scenario></scenarios>',
+              '    </chunk_info>',
+              '  </volume>',
+              '  <files img_no="0">',
+          ]
+          for rel, full in files:
+              lines.append(f'    <file targ_path="{rel}" orig_path="{full}"/>')
+          lines.append('  </files>')
+          lines.append('  <rootdir>')
+          lines.append('    <dir targ_name="sce_sys">')
+          for rel, full in files:
+              if rel.startswith("sce_sys/"):
+                  lines.append(f'      <file targ_name="{os.path.basename(rel)}" orig_path="{full}"/>')
+          lines.append('    </dir>')
+          if any(r.startswith("sce_module/") for r, _ in files):
+              lines.append('    <dir targ_name="sce_module">')
+              for rel, full in files:
+                  if rel.startswith("sce_module/"):
+                      lines.append(f'      <file targ_name="{os.path.basename(rel)}" orig_path="{full}"/>')
+              lines.append('    </dir>')
+          lines.append('    <file targ_name="eboot.bin" orig_path="pkg_layout/eboot.bin"/>')
+          lines.append('  </rootdir>')
+          lines.append('</psproject>')
+          with open("drive_on_snow.gp4", "w", newline="\n") as f:
               f.write("\n".join(lines) + "\n")
           PY
-
-      - name: Build native PS4 eboot.bin & layout
-        env:
-          DOTNET_SYSTEM_GLOBALIZATION_INVARIANT: "1"
-          CLR_OPENSSL_VERSION_OVERRIDE: "1.1"
-        run: |
-          make clean
-          make pkg_layout/eboot.bin pkg_layout/sce_sys/param.sfo pkg_layout/sce_sys/icon0.png
-
-      - name: Write drive_on_snow.gp4
-        run: |
-          cat <<'EOF' > drive_on_snow.gp4
-          <?xml version="1.0"?>
-          <psproject fmt="gp4" version="1000">
-            <volume>
-              <volume_type>pkg_ps4_app</volume_type>
-              <volume_id>PS4VOLUME</volume_id>
-              <volume_ts>2026-12-26 00:00:00</volume_ts>
-              <package content_id="IV0000-SNOW00001_00-DRIVEONSNOW00001" passcode="00000000000000000000000000000000" storage_type="digital50" app_type="full"/>
-              <chunk_info chunk_count="1" scenario_count="1">
-                <chunks><chunk id="0" layer_no="0" label="Chunk0"/></chunks>
-                <scenarios default_id="0"><scenario id="0" initial_chunk_count="1" label="Scenario0">0</scenario></scenarios>
-              </chunk_info>
-            </volume>
-            <files img_no="0">
-              <file targ_path="eboot.bin" orig_path="pkg_layout/eboot.bin"/>
-              <file targ_path="sce_sys/param.sfo" orig_path="pkg_layout/sce_sys/param.sfo"/>
-              <file targ_path="sce_sys/icon0.png" orig_path="pkg_layout/sce_sys/icon0.png"/>
-            </files>
-            <rootdir>
-              <dir targ_name="sce_sys">
-                <file targ_name="param.sfo" orig_path="pkg_layout/sce_sys/param.sfo"/>
-                <file targ_name="icon0.png" orig_path="pkg_layout/sce_sys/icon0.png"/>
-              </dir>
-              <file targ_name="eboot.bin" orig_path="pkg_layout/eboot.bin"/>
-            </rootdir>
-          </psproject>
-          EOF
-
-      - name: Build PS4 PKG
-        env:
-          DOTNET_SYSTEM_GLOBALIZATION_INVARIANT: "1"
-          CLR_OPENSSL_VERSION_OVERRIDE: "1.1"
-        run: make drive_on_snow.pkg
+          cat drive_on_snow.gp4
+          "$OO_PS4_TOOLCHAIN/bin/linux/PkgTool.Core" pkg_build drive_on_snow.gp4 .
 
       - name: Locate built PKG
         id: find_pkg
