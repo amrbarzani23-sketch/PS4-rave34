@@ -20,7 +20,7 @@ jobs:
         uses: actions/checkout@v4
 
       - name: Install build tools
-        run: sudo apt-get update && sudo apt-get install -y clang lld make unzip curl git
+        run: sudo apt-get update && sudo apt-get install -y clang lld make unzip curl git python3
 
       - name: Download OpenOrbis PS4 Toolchain
         run: |
@@ -32,6 +32,73 @@ jobs:
           H=$(find "$HOME/openorbis" -path "*/include/orbis/libkernel.h" | head -n 1)
           if [ -z "$H" ]; then git clone --depth 1 https://github.com/OpenOrbis/OpenOrbis-PS4-Toolchain.git "$HOME/oo_src" && cp -rn "$HOME/oo_src/include" "$HOME/openorbis/" && H=$(find "$HOME/openorbis" -path "*/include/orbis/libkernel.h" | head -n 1); fi
           echo "OO_PS4_TOOLCHAIN=$(dirname "$(dirname "$(dirname "$H")")")" >> "$GITHUB_ENV"
+
+      - name: Write tab-safe Makefile & inspect toolchain bins
+        run: |
+          ls -la "$OO_PS4_TOOLCHAIN/bin/linux" 2>/dev/null || true
+          python3 - <<'PY'
+          makefile = """TARGET      := drive_on_snow
+          TITLE_ID    := SNOW00001
+          TITLE       := Drive on Snow
+          CONTENT_ID  := IV0000-SNOW00001_00-DRIVEONSNOW00001
+
+          CC          := clang
+          CXX         := clang++
+          LD          := ld.lld
+          TOOLCHAIN   := $(OO_PS4_TOOLCHAIN)
+
+          INC_DIR     := $(TOOLCHAIN)/include
+          LIB_DIR     := $(TOOLCHAIN)/lib
+          BIN_DIR     := $(TOOLCHAIN)/bin/linux
+
+          CFLAGS      := -target x86_64-pc-freebsd12-elf -fPIC -funwind-tables -O2 -I$(INC_DIR)
+          CXXFLAGS    := $(CFLAGS) -std=c++17
+          LDFLAGS     := -m elf_x86_64 -pie --script $(TOOLCHAIN)/link.x --eh-frame-hdr -L$(LIB_DIR)
+          LIBS        := -lc -lSceLibcInternal -lSceUserService -lkernel
+
+          PKG_DIR     := pkg_layout
+          SCE_SYS_DIR := $(PKG_DIR)/sce_sys
+          ICON_SRC    := sce_sys/icon0.png
+
+          .PHONY: all clean
+
+          all: $(TARGET).pkg
+
+          main.o: src/main.cpp
+          \t$(CXX) $(CXXFLAGS) -c src/main.cpp -o main.o
+
+          eboot.elf: main.o
+          \t$(LD) $(LDFLAGS) $(LIB_DIR)/crt1.o main.o $(LIBS) -o eboot.elf
+
+          eboot.bin: eboot.elf
+          \t$(BIN_DIR)/create-fself -in eboot.elf -out eboot.bin --paid 0x3100000000000002
+
+          $(SCE_SYS_DIR)/param.sfo:
+          \tmkdir -p $(SCE_SYS_DIR)
+          \t$(BIN_DIR)/PkgTool.Core sfo_create --title "$(TITLE)" --title-id "$(TITLE_ID)" --content-id "$(CONTENT_ID)" --app-type "full" $@
+
+          $(SCE_SYS_DIR)/icon0.png: $(ICON_SRC)
+          \tmkdir -p $(SCE_SYS_DIR)
+          \tcp $(ICON_SRC) $@
+
+          $(PKG_DIR)/eboot.bin: eboot.bin
+          \tmkdir -p $(PKG_DIR)
+          \tcp eboot.bin $@
+
+          $(TARGET).gp4: $(PKG_DIR)/eboot.bin $(SCE_SYS_DIR)/param.sfo $(SCE_SYS_DIR)/icon0.png
+          \t$(BIN_DIR)/create-gp4 --content-id "$(CONTENT_ID)" --out $@ $(PKG_DIR)
+
+          $(TARGET).pkg: $(TARGET).gp4
+          \t$(BIN_DIR)/PkgTool.Core pkg_build $(TARGET).gp4 .
+
+          clean:
+          \trm -rf main.o eboot.elf eboot.bin $(PKG_DIR) $(TARGET).gp4 $(TARGET).pkg
+          """
+          # Dedent 10 leading spaces per line while preserving explicit \t tabs
+          lines = [line[10:] if line.startswith("          ") else line for line in makefile.splitlines()]
+          with open("Makefile", "w", newline="\n") as f:
+              f.write("\n".join(lines) + "\n")
+          PY
 
       - name: Build native PS4 eboot.bin & PKG
         run: make clean && make
