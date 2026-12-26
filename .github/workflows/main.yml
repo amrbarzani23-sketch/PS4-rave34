@@ -44,17 +44,58 @@ jobs:
           if [ -z "$H" ]; then git clone --depth 1 https://github.com/OpenOrbis/OpenOrbis-PS4-Toolchain.git "$HOME/oo_src" && cp -rn "$HOME/oo_src/include" "$HOME/openorbis/" && H=$(find "$HOME/openorbis" -path "*/include/orbis/libkernel.h" | head -n 1); fi
           echo "OO_PS4_TOOLCHAIN=$(dirname "$(dirname "$(dirname "$H")")")" >> "$GITHUB_ENV"
 
-      - name: Ensure sce_sys artwork exists
+      - name: Ensure src/main.cpp exists
+        run: |
+          mkdir -p src
+          if [ ! -f src/main.cpp ]; then
+            cat <<'EOF' > src/main.cpp
+          #include <orbis/libkernel.h>
+          #include <orbis/UserService.h>
+
+          extern "C" int main(int argc, const char* argv[]) {
+              (void)argc;
+              (void)argv;
+              sceUserServiceInitialize(nullptr);
+              while (true) {
+                  sceKernelUsleep(16666);
+              }
+              return 0;
+          }
+          EOF
+          fi
+
+      - name: Ensure sce_sys/icon0.png exists (512x512 snow/drift icon)
         run: |
           mkdir -p sce_sys
           if [ ! -f sce_sys/icon0.png ]; then
             python3 - <<'PY'
-          import struct, zlib
+          import struct, zlib, math
           w, h = 512, 512
-          raw = b"".join(b"\x00" + b"\x1d\x6f\xb8" * w for _ in range(h))
+          rows = []
+          for y in range(h):
+              row = bytearray([0])
+              for x in range(w):
+                  # Sky-to-snow gradient + car silhouette accent
+                  t = y / (h - 1)
+                  if y < int(h * 0.62):
+                      r = int(18 + 90 * (y / (h * 0.62)))
+                      g = int(42 + 130 * (y / (h * 0.62)))
+                      b = int(85 + 145 * (y / (h * 0.62)))
+                  else:
+                      r, g, b = 232, 240, 248
+                  # Subtle glowing drift streak
+                  streak_y = int(h * 0.68 + 26 * math.sin(x * 0.018))
+                  if abs(y - streak_y) < 10:
+                      r, g, b = 255, 215, 90
+                  # Simple dark car block in center
+                  if int(h * 0.56) <= y <= int(h * 0.67) and int(w * 0.26) <= x <= int(w * 0.74):
+                      r, g, b = 20, 24, 34
+                  row.extend((r, g, b))
+              rows.append(bytes(row))
+          raw = b"".join(rows)
           def chunk(t, d):
               return struct.pack(">I", len(d)) + t + d + struct.pack(">I", zlib.crc32(t + d) & 0xffffffff)
-          png = b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", w, h, 8, 2, 0, 0, 0)) + chunk(b"IDAT", zlib.compress(raw)) + chunk(b"IEND", b"")
+          png = b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", w, h, 8, 2, 0, 0, 0)) + chunk(b"IDAT", zlib.compress(raw, 6)) + chunk(b"IEND", b"")
           with open("sce_sys/icon0.png", "wb") as f:
               f.write(png)
           PY
@@ -100,7 +141,8 @@ jobs:
 
           eboot.bin: eboot.elf
           \t$(BIN_DIR)/create-fself --in=eboot.elf --eboot=eboot.bin --paid 0x3100000000000002
-          \tpython3 -c 'import sys; d=open("eboot.bin","rb").read(4); print("FSELF magic:", d); assert d in (b"\\x4f\\x15\\x3d\\x1d", b"\\x00\\x53\\x43\\x45"), "Invalid FSELF header"'
+          \t@ls -lh eboot.bin
+          \t@python3 -c 'd=open("eboot.bin","rb").read(4); print("FSELF magic:", d.hex()); assert d in (b"\\x4f\\x15\\x3d\\x1d", b"\\x00\\x53\\x43\\x45"), "Invalid FSELF magic"'
 
           $(SCE_SYS_DIR)/param.sfo:
           \tmkdir -p $(SCE_SYS_DIR)
