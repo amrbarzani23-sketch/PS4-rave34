@@ -22,7 +22,7 @@ jobs:
       - name: Install build tools & libssl compatibility
         run: |
           sudo apt-get update
-          sudo apt-get install -y clang lld make unzip curl git python3 libssl-dev
+          sudo apt-get install -y clang lld make unzip curl git python3 libssl-dev file
           if ! ldconfig -p | grep -q 'libssl\.so\.1'; then
             curl -fsSL http://security.ubuntu.com/ubuntu/pool/main/o/openssl/libssl1.1_1.1.1f-1ubuntu2.24_amd64.deb -o /tmp/libssl1.1.deb && sudo dpkg -i /tmp/libssl1.1.deb || true
           fi
@@ -44,14 +44,14 @@ jobs:
           if [ -z "$H" ]; then git clone --depth 1 https://github.com/OpenOrbis/OpenOrbis-PS4-Toolchain.git "$HOME/oo_src" && cp -rn "$HOME/oo_src/include" "$HOME/openorbis/" && H=$(find "$HOME/openorbis" -path "*/include/orbis/libkernel.h" | head -n 1); fi
           echo "OO_PS4_TOOLCHAIN=$(dirname "$(dirname "$(dirname "$H")")")" >> "$GITHUB_ENV"
 
-      - name: Ensure sce_sys/icon0.png exists
+      - name: Ensure sce_sys artwork exists
         run: |
           mkdir -p sce_sys
           if [ ! -f sce_sys/icon0.png ]; then
             python3 - <<'PY'
           import struct, zlib
           w, h = 512, 512
-          raw = b"".join(b"\x00" + b"\x16\x24\x3d" * w for _ in range(h))
+          raw = b"".join(b"\x00" + b"\x1d\x6f\xb8" * w for _ in range(h))
           def chunk(t, d):
               return struct.pack(">I", len(d)) + t + d + struct.pack(">I", zlib.crc32(t + d) & 0xffffffff)
           png = b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", w, h, 8, 2, 0, 0, 0)) + chunk(b"IDAT", zlib.compress(raw)) + chunk(b"IEND", b"")
@@ -59,6 +59,7 @@ jobs:
               f.write(png)
           PY
           fi
+          file sce_sys/icon0.png
 
       - name: Write tab-safe Makefile & inspect toolchain bins
         run: |
@@ -99,6 +100,7 @@ jobs:
 
           eboot.bin: eboot.elf
           \t$(BIN_DIR)/create-fself --in=eboot.elf --eboot=eboot.bin --paid 0x3100000000000002
+          \tpython3 -c 'import sys; d=open("eboot.bin","rb").read(4); print("FSELF magic:", d); assert d in (b"\\x4f\\x15\\x3d\\x1d", b"\\x00\\x53\\x43\\x45"), "Invalid FSELF header"'
 
           $(SCE_SYS_DIR)/param.sfo:
           \tmkdir -p $(SCE_SYS_DIR)
