@@ -112,7 +112,7 @@ jobs:
           \tcp eboot.bin $@
 
           $(TARGET).gp4: $(PKG_DIR)/eboot.bin $(SCE_SYS_DIR)/param.sfo $(SCE_SYS_DIR)/icon0.png
-          \t$(BIN_DIR)/create-gp4 --content-id "$(CONTENT_ID)" --out $@ $(PKG_DIR)
+          \t$(BIN_DIR)/create-gp4 --content-id "$(CONTENT_ID)" --out $@ -files="pkg_layout/eboot.bin pkg_layout/sce_sys/param.sfo pkg_layout/sce_sys/icon0.png"
 
           $(TARGET).pkg: $(TARGET).gp4
           \t$(BIN_DIR)/PkgTool.Core pkg_build $(TARGET).gp4 .
