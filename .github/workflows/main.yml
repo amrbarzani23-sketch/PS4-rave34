@@ -4,9 +4,9 @@ on:
   workflow_dispatch:
     inputs:
       version:
-        description: "Release tag (e.g. v1.0.2)"
+        description: "Release tag (e.g. v1.0.3)"
         required: true
-        default: "v1.0.2"
+        default: "v1.0.3"
 
 permissions:
   contents: write
@@ -43,24 +43,41 @@ jobs:
           H=$(find "$HOME/openorbis" -path "*/include/orbis/libkernel.h" | head -n 1)
           echo "OO_PS4_TOOLCHAIN=$(dirname "$(dirname "$(dirname "$H")")")" >> "$GITHUB_ENV"
 
-      - name: Write src/main.cpp (OpenOrbis-compatible web launcher)
+      - name: Write src/main.cpp (fixes CE-34878-0 crash)
         run: |
           mkdir -p src
           cat <<'EOF' > src/main.cpp
           #include <stdint.h>
 
+          struct SceSystemServiceLaunchWebBrowserParam {
+              uint32_t size;
+              uint32_t reserved;
+          };
+
           extern "C" {
-              int sceSystemServiceLaunchWebBrowser(const char* uri, void* param);
+              int sceUserServiceInitialize(const void* params);
+              int sceSystemServiceHideSplashScreen();
+              int sceSystemServiceLaunchWebBrowser(const char* uri, const SceSystemServiceLaunchWebBrowserParam* param);
               int sceKernelUsleep(unsigned int microseconds);
           }
 
           int main(int argc, const char* argv[]) {
               (void)argc;
               (void)argv;
-              // Launch Drive on Snow directly in the PS4 browser
-              sceSystemServiceLaunchWebBrowser("https://rave34.com", nullptr);
-              // Keep process alive briefly so the OS completes the handoff
-              sceKernelUsleep(2000000);
+
+              sceUserServiceInitialize(nullptr);
+              sceSystemServiceHideSplashScreen();
+
+              SceSystemServiceLaunchWebBrowserParam param;
+              param.size = sizeof(param);
+              param.reserved = 0;
+
+              sceSystemServiceLaunchWebBrowser("https://rave34.com", &param);
+
+              // Keep app alive briefly so the PS4 browser finishes opening
+              for (int i = 0; i < 60; i++) {
+                  sceKernelUsleep(100000);
+              }
               return 0;
           }
           EOF
@@ -92,7 +109,7 @@ jobs:
           BIN_DIR="$TOOLCHAIN/bin/linux"
 
           clang++ -target x86_64-pc-freebsd12-elf -fPIC -funwind-tables -O2 -std=c++17 -I"$INC_DIR" -c src/main.cpp -o main.o
-          ld.lld -m elf_x86_64 -pie --script "$TOOLCHAIN/link.x" --eh-frame-hdr -L"$LIB_DIR" "$LIB_DIR/crt1.o" main.o -lc -lSceLibcInternal -lSceSystemService -lkernel -o eboot.elf
+          ld.lld -m elf_x86_64 -pie --script "$TOOLCHAIN/link.x" --eh-frame-hdr -L"$LIB_DIR" "$LIB_DIR/crt1.o" main.o -lc -lSceLibcInternal -lSceUserService -lSceSystemService -lkernel -o eboot.elf
           "$BIN_DIR/create-fself" --in=eboot.elf --eboot=eboot.bin --paid 0x3800000000010003
 
           mkdir -p pkg_layout/sce_sys pkg_layout/sce_module
