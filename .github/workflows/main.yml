@@ -4,9 +4,9 @@ on:
   workflow_dispatch:
     inputs:
       version:
-        description: "Release tag (e.g. v1.0.5)"
+        description: "Release tag (e.g. v1.0.6)"
         required: true
-        default: "v1.0.5"
+        default: "v1.0.6"
 
 permissions:
   contents: write
@@ -39,7 +39,7 @@ jobs:
           H=$(find "$HOME/openorbis" -path "*/include/orbis/libkernel.h" | head -n 1)
           echo "OO_PS4_TOOLCHAIN=$(dirname "$(dirname "$(dirname "$H")")")" >> "$GITHUB_ENV"
 
-      - name: Write src/main.cpp (launches rave34.com directly)
+      - name: Write src/main.cpp (launches rave34.com)
         run: |
           mkdir -p src
           cat <<'EOF' > src/main.cpp
