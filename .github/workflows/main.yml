@@ -122,55 +122,60 @@ jobs:
           \tmkdir -p $(PKG_DIR)
           \tcp eboot.bin $@
 
-          $(TARGET).gp4: $(PKG_DIR)/eboot.bin $(SCE_SYS_DIR)/param.sfo $(SCE_SYS_DIR)/icon0.png
-          \tpython3 - <<'GP4PY'
-          \tgp4 = '''<?xml version="1.0"?>
-          \t<psproject fmt="gp4" version="1000">
-          \t  <volume>
-          \t    <volume_type>pkg_ps4_app</volume_type>
-          \t    <volume_id>PS4VOLUME</volume_id>
-          \t    <volume_ts>2026-12-26 00:00:00</volume_ts>
-          \t    <package content_id="$(CONTENT_ID)" passcode="00000000000000000000000000000000" storage_type="digital50" app_type="full"/>
-          \t    <chunk_info chunk_count="1" scenario_count="1">
-          \t      <chunks><chunk id="0" layer_no="0" label="Chunk0"/></chunks>
-          \t      <scenarios default_id="0"><scenario id="0" initial_chunk_count="1" label="Scenario0">0</scenario></scenarios>
-          \t    </chunk_info>
-          \t  </volume>
-          \t  <files img_no="0">
-          \t    <file targ_path="eboot.bin" orig_path="pkg_layout/eboot.bin"/>
-          \t    <file targ_path="sce_sys/param.sfo" orig_path="pkg_layout/sce_sys/param.sfo"/>
-          \t    <file targ_path="sce_sys/icon0.png" orig_path="pkg_layout/sce_sys/icon0.png"/>
-          \t  </files>
-          \t  <rootdir>
-          \t    <dir targ_name="sce_sys">
-          \t      <file targ_name="param.sfo" orig_path="pkg_layout/sce_sys/param.sfo"/>
-          \t      <file targ_name="icon0.png" orig_path="pkg_layout/sce_sys/icon0.png"/>
-          \t    </dir>
-          \t    <file targ_name="eboot.bin" orig_path="pkg_layout/eboot.bin"/>
-          \t  </rootdir>
-          \t</psproject>
-          \t'''
-          \tlines = [l.lstrip() for l in gp4.strip().splitlines()]
-          \topen("$@", "w", newline="\\n").write("\\n".join(lines) + "\\n")
-          \tGP4PY
-          \tcat $@
-
-          $(TARGET).pkg: $(TARGET).gp4
+          $(TARGET).pkg: $(PKG_DIR)/eboot.bin $(SCE_SYS_DIR)/param.sfo $(SCE_SYS_DIR)/icon0.png $(TARGET).gp4
           \t$(BIN_DIR)/PkgTool.Core pkg_build $(TARGET).gp4 .
 
           clean:
-          \trm -rf main.o eboot.elf eboot.bin $(PKG_DIR) $(TARGET).gp4 $(TARGET).pkg
+          \trm -rf main.o eboot.elf eboot.bin $(PKG_DIR) $(TARGET).pkg
           """
           lines = [line[10:] if line.startswith("          ") else line for line in makefile.splitlines()]
           with open("Makefile", "w", newline="\n") as f:
               f.write("\n".join(lines) + "\n")
           PY
 
-      - name: Build native PS4 eboot.bin & PKG
+      - name: Build native PS4 eboot.bin & layout
         env:
           DOTNET_SYSTEM_GLOBALIZATION_INVARIANT: "1"
           CLR_OPENSSL_VERSION_OVERRIDE: "1.1"
-        run: make clean && make
+        run: |
+          make clean
+          make pkg_layout/eboot.bin pkg_layout/sce_sys/param.sfo pkg_layout/sce_sys/icon0.png
+
+      - name: Write drive_on_snow.gp4
+        run: |
+          cat <<'EOF' > drive_on_snow.gp4
+          <?xml version="1.0"?>
+          <psproject fmt="gp4" version="1000">
+            <volume>
+              <volume_type>pkg_ps4_app</volume_type>
+              <volume_id>PS4VOLUME</volume_id>
+              <volume_ts>2026-12-26 00:00:00</volume_ts>
+              <package content_id="IV0000-SNOW00001_00-DRIVEONSNOW00001" passcode="00000000000000000000000000000000" storage_type="digital50" app_type="full"/>
+              <chunk_info chunk_count="1" scenario_count="1">
+                <chunks><chunk id="0" layer_no="0" label="Chunk0"/></chunks>
+                <scenarios default_id="0"><scenario id="0" initial_chunk_count="1" label="Scenario0">0</scenario></scenarios>
+              </chunk_info>
+            </volume>
+            <files img_no="0">
+              <file targ_path="eboot.bin" orig_path="pkg_layout/eboot.bin"/>
+              <file targ_path="sce_sys/param.sfo" orig_path="pkg_layout/sce_sys/param.sfo"/>
+              <file targ_path="sce_sys/icon0.png" orig_path="pkg_layout/sce_sys/icon0.png"/>
+            </files>
+            <rootdir>
+              <dir targ_name="sce_sys">
+                <file targ_name="param.sfo" orig_path="pkg_layout/sce_sys/param.sfo"/>
+                <file targ_name="icon0.png" orig_path="pkg_layout/sce_sys/icon0.png"/>
+              </dir>
+              <file targ_name="eboot.bin" orig_path="pkg_layout/eboot.bin"/>
+            </rootdir>
+          </psproject>
+          EOF
+
+      - name: Build PS4 PKG
+        env:
+          DOTNET_SYSTEM_GLOBALIZATION_INVARIANT: "1"
+          CLR_OPENSSL_VERSION_OVERRIDE: "1.1"
+        run: make drive_on_snow.pkg
 
       - name: Locate built PKG
         id: find_pkg
