@@ -19,8 +19,19 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Install build tools
-        run: sudo apt-get update && sudo apt-get install -y clang lld make unzip curl git python3
+      - name: Install build tools & libssl compatibility
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y clang lld make unzip curl git python3 libssl-dev
+          if ! ldconfig -p | grep -q 'libssl\.so\.1'; then
+            curl -fsSL http://security.ubuntu.com/ubuntu/pool/main/o/openssl/libssl1.1_1.1.1f-1ubuntu2.24_amd64.deb -o /tmp/libssl1.1.deb && sudo dpkg -i /tmp/libssl1.1.deb || true
+          fi
+          LIBSSL_SO=$(find /usr/lib /lib -name "libssl.so*" 2>/dev/null | head -n 1)
+          if [ -n "$LIBSSL_SO" ]; then
+            sudo ln -sf "$LIBSSL_SO" /usr/lib/x86_64-linux-gnu/libssl.so.1.1 2>/dev/null || true
+            sudo ln -sf "$LIBSSL_SO" /usr/lib/x86_64-linux-gnu/libssl.so.1.0.0 2>/dev/null || true
+          fi
+          sudo ldconfig || true
 
       - name: Download OpenOrbis PS4 Toolchain
         run: |
@@ -128,6 +139,7 @@ jobs:
       - name: Build native PS4 eboot.bin & PKG
         env:
           DOTNET_SYSTEM_GLOBALIZATION_INVARIANT: "1"
+          CLR_OPENSSL_VERSION_OVERRIDE: "1.1"
         run: make clean && make
 
       - name: Locate built PKG
