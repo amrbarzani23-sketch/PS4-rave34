@@ -64,7 +64,7 @@ jobs:
           EOF
           fi
 
-      - name: Ensure sce_sys/icon0.png exists (512x512 snow/drift icon)
+      - name: Ensure sce_sys/icon0.png exists (512x512 fallback)
         run: |
           mkdir -p sce_sys
           if [ ! -f sce_sys/icon0.png ]; then
@@ -75,19 +75,15 @@ jobs:
           for y in range(h):
               row = bytearray([0])
               for x in range(w):
-                  # Sky-to-snow gradient + car silhouette accent
-                  t = y / (h - 1)
                   if y < int(h * 0.62):
                       r = int(18 + 90 * (y / (h * 0.62)))
                       g = int(42 + 130 * (y / (h * 0.62)))
                       b = int(85 + 145 * (y / (h * 0.62)))
                   else:
                       r, g, b = 232, 240, 248
-                  # Subtle glowing drift streak
                   streak_y = int(h * 0.68 + 26 * math.sin(x * 0.018))
                   if abs(y - streak_y) < 10:
                       r, g, b = 255, 215, 90
-                  # Simple dark car block in center
                   if int(h * 0.56) <= y <= int(h * 0.67) and int(w * 0.26) <= x <= int(w * 0.74):
                       r, g, b = 20, 24, 34
                   row.extend((r, g, b))
@@ -140,7 +136,7 @@ jobs:
           \t$(LD) $(LDFLAGS) $(LIB_DIR)/crt1.o main.o $(LIBS) -o eboot.elf
 
           eboot.bin: eboot.elf
-          \t$(BIN_DIR)/create-fself --in=eboot.elf --eboot=eboot.bin --paid 0x3100000000000002
+          \t$(BIN_DIR)/create-fself --in=eboot.elf --eboot=eboot.bin --paid 0x3800000000010003
           \t@ls -lh eboot.bin
           \t@python3 -c 'd=open("eboot.bin","rb").read(4); print("FSELF magic:", d.hex()); assert d in (b"\\x4f\\x15\\x3d\\x1d", b"\\x00\\x53\\x43\\x45"), "Invalid FSELF magic"'
 
