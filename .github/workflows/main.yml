@@ -44,7 +44,7 @@ jobs:
           if [ -z "$H" ]; then git clone --depth 1 https://github.com/OpenOrbis/OpenOrbis-PS4-Toolchain.git "$HOME/oo_src" && cp -rn "$HOME/oo_src/include" "$HOME/openorbis/" && H=$(find "$HOME/openorbis" -path "*/include/orbis/libkernel.h" | head -n 1); fi
           echo "OO_PS4_TOOLCHAIN=$(dirname "$(dirname "$(dirname "$H")")")" >> "$GITHUB_ENV"
 
-      - name: Ensure src/main.cpp exists
+      - name: Ensure src/main.cpp exists with rave34.com metadata
         run: |
           mkdir -p src
           if [ ! -f src/main.cpp ]; then
@@ -52,9 +52,12 @@ jobs:
           #include <orbis/libkernel.h>
           #include <orbis/UserService.h>
 
+          static const char* kGameUrl = "https://rave34.com";
+
           extern "C" int main(int argc, const char* argv[]) {
               (void)argc;
               (void)argv;
+              (void)kGameUrl;
               sceUserServiceInitialize(nullptr);
               while (true) {
                   sceKernelUsleep(16666);
@@ -64,7 +67,7 @@ jobs:
           EOF
           fi
 
-      - name: Ensure sce_sys/icon0.png exists (512x512 fallback)
+      - name: Ensure sce_sys/icon0.png exists
         run: |
           mkdir -p sce_sys
           if [ ! -f sce_sys/icon0.png ]; then
@@ -98,9 +101,8 @@ jobs:
           fi
           file sce_sys/icon0.png
 
-      - name: Write tab-safe Makefile & inspect toolchain bins
+      - name: Write tab-safe Makefile
         run: |
-          ls -la "$OO_PS4_TOOLCHAIN/bin/linux" 2>/dev/null || true
           python3 - <<'PY'
           makefile = """TARGET      := drive_on_snow
           TITLE_ID    := SNOW00001
