@@ -38,11 +38,21 @@ jobs:
           fi
           echo "OO_PS4_TOOLCHAIN=/tmp/openorbis" >> $GITHUB_ENV
 
-      - name: Build create-fself (ELF -> eboot.bin)
+      - name: Build create-fself (fix Windows replace paths in go.mod)
         run: |
+          rm -rf /tmp/create-fself
           git clone --depth=1 https://github.com/OpenOrbis/create-fself.git /tmp/create-fself
+          python3 - <<'PY'
+          from pathlib import Path
+          for p in Path("/tmp/create-fself").rglob("go.mod"):
+              lines = p.read_text(encoding="utf-8").splitlines()
+              cleaned = [ln for ln in lines if "replace " not in ln and not ln.strip().startswith("=>")]
+              p.write_text("\n".join(cleaned) + "\n", encoding="utf-8")
+          PY
           cd /tmp/create-fself/cmd/create-fself
+          go mod tidy || true
           go build -o /tmp/create-fself-bin .
+          /tmp/create-fself-bin -h || true
 
       - name: Download PkgTool.Core (Linux x64)
         run: |
@@ -76,8 +86,7 @@ jobs:
           clang++ -target x86_64-pc-freebsd12-elf -ffreestanding -fno-exceptions -fno-rtti \
             -fPIC -O2 $INCLUDES -c src/main.cpp -o build_elf/main.o
 
-          # Link into a 64-bit ELF (if OpenOrbis link.x/crt.o exist in your extracted toolchain, they are used)
-          ld.lld -m elf_x86_64_fbsd --eh-frame-hdr -shared --script="$OO_PS4_TOOLCHAIN/link.x" \
+          ld.lld -m elf_x86_64_fbsd --eh-frame-hdr -shared $LINK_SCRIPT \
             $CRT_OBJ build_elf/main.o $LIBS -o build_elf/eboot.elf 2>/dev/null || \
           ld.lld -m elf_x86_64_fbsd -shared build_elf/main.o -o build_elf/eboot.elf
 
