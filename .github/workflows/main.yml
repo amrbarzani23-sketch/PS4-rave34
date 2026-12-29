@@ -1,4 +1,4 @@
-name: Auto PS4 Build (No-Menu)
+name: Build Real PS4 PKG
 
 on:
   workflow_dispatch:
@@ -7,53 +7,93 @@ on:
         description: "Title ID (9 chars)"
         required: true
         default: "RAVE34001"
+      app_title:
+        description: "XMB App Title"
+        required: true
+        default: "Rave34 Launcher"
 
 jobs:
-  build:
-    runs-on: ubuntu-latest
+  build-pkg:
+    runs-on: ubuntu-22.04
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Install tools
+      - name: Install build tools & libssl1.1
         run: |
           sudo apt-get update
-          sudo apt-get install -y clang lld python3 zip curl
+          sudo apt-get install -y clang lld make curl unzip python3
+          curl -fsSL http://archive.ubuntu.com/ubuntu/pool/main/o/openssl/libssl1.1_1.1.1f-1ubuntu2.24_amd64.deb -o /tmp/libssl1.1.deb
+          sudo dpkg -i /tmp/libssl1.1.deb || sudo apt-get -f install -y
 
-      - name: Download OpenOrbis toolchain (best effort)
+      - name: Download OpenOrbis PS4 Toolchain v0.5.4
         run: |
-          mkdir -p /tmp/openorbis/include
-          curl -fsSL https://github.com/OpenOrbis/OpenOrbis-PS4-Toolchain/releases/download/v0.5.4/toolchain-llvm-18.tar.gz -o /tmp/oo.tar.gz || true
-          if [ -s /tmp/oo.tar.gz ]; then
-            tar -xzf /tmp/oo.tar.gz -C /tmp/openorbis --strip-components=1 || true
-          fi
+          mkdir -p /tmp/openorbis
+          curl -fsSL https://github.com/OpenOrbis/OpenOrbis-PS4-Toolchain/releases/download/v0.5.4/toolchain-llvm-18.tar.gz -o /tmp/oo.tar.gz
+          tar -xzf /tmp/oo.tar.gz -C /tmp/openorbis --strip-components=1
+          echo "OO_PS4_TOOLCHAIN=/tmp/openorbis" >> $GITHUB_ENV
 
-      - name: Auto-compile src/main.cpp
+      - name: Download PkgTool.Core (Linux x64)
         run: |
-          mkdir -p out/sce_sys
-          if [ -f /tmp/openorbis/include/orbis/libkernel.h ]; then
+          mkdir -p /tmp/pkgtool
+          curl -fsSL https://github.com/maxton/LibOrbisPkg/releases/download/v0.2/PkgTool.Core-linux-x64-0.2.231.zip -o /tmp/pkgtool.zip
+          unzip -o /tmp/pkgtool.zip -d /tmp/pkgtool
+          chmod +x /tmp/pkgtool/PkgTool.Core
+
+      - name: Stage app folder & build param.sfo
+        run: |
+          mkdir -p pkg_src/sce_sys dist
+          # Compile your C++ source if OpenOrbis headers are present
+          if [ -f "$OO_PS4_TOOLCHAIN/include/orbis/libkernel.h" ]; then
             clang++ -target x86_64-pc-freebsd12-elf -ffreestanding -fno-exceptions -fno-rtti \
-              -fPIC -O2 -I/tmp/openorbis/include -c src/main.cpp -o out/main.o
-          else
-            clang++ -ffreestanding -fno-exceptions -fno-rtti -fsyntax-only src/main.cpp
+              -fPIC -O2 -I"$OO_PS4_TOOLCHAIN/include" -c src/main.cpp -o pkg_src/main.o
           fi
 
-      - name: Generate minimal param.sfo stub & bundle
+          # Create a real PARAM.SFO using PkgTool.Core
+          /tmp/pkgtool/PkgTool.Core sfo_new pkg_src/sce_sys/param.sfo
+          /tmp/pkgtool/PkgTool.Core sfo_setentry pkg_src/sce_sys/param.sfo TITLE_ID --type Utf8 --maxsize 12 --value "${{ inputs.title_id }}"
+          /tmp/pkgtool/PkgTool.Core sfo_setentry pkg_src/sce_sys/param.sfo CONTENT_ID --type Utf8 --maxsize 48 --value "IV0000-${{ inputs.title_id }}_00-RAVE340000000001"
+          /tmp/pkgtool/PkgTool.Core sfo_setentry pkg_src/sce_sys/param.sfo TITLE --type Utf8 --maxsize 128 --value "${{ inputs.app_title }}"
+          /tmp/pkgtool/PkgTool.Core sfo_setentry pkg_src/sce_sys/param.sfo APP_VER --type Utf8 --maxsize 8 --value "01.00"
+          /tmp/pkgtool/PkgTool.Core sfo_setentry pkg_src/sce_sys/param.sfo VERSION --type Utf8 --maxsize 8 --value "01.00"
+          /tmp/pkgtool/PkgTool.Core sfo_setentry pkg_src/sce_sys/param.sfo CATEGORY --type Utf8 --maxsize 4 --value "gd"
+          /tmp/pkgtool/PkgTool.Core sfo_setentry pkg_src/sce_sys/param.sfo SYSTEM_VER --type Integer --maxsize 4 --value 0
+
+          # Copy existing web assets & icon if present
+          for f in index.html script.js styles.css; do
+            [ -f "$f" ] && cp "$f" pkg_src/
+          done
+          if [ -f sce_sys/icon0.png ]; then
+            cp sce_sys/icon0.png pkg_src/sce_sys/icon0.png
+          fi
+
+      - name: Generate GP4 & build real .pkg
         run: |
           python3 - <<'PY'
-          import struct
-          # Minimal SFO magic header placeholder (not a signed retail/FPKG SFO)
-          data = struct.pack("<4sIII", b"\x00PSF", 0x0101, 0, 0)
-          with open("out/sce_sys/param.sfo", "wb") as f:
-              f.write(data)
+          import os, xml.etree.ElementTree as ET
+          title_id = os.environ["TITLE_ID"]
+          content_id = f"IV0000-{title_id}_00-RAVE340000000001"
+          pkg = ET.Element("psproject", fmt="gp4", version="1000")
+          vol = ET.SubElement(pkg, "volume")
+          ET.SubElement(vol, "volume_type").text = "pkg_ps4_app"
+          ET.SubElement(vol, "volume_id").text = "PS4VOLUME"
+          ET.SubElement(vol, "volume_ts").text = "2026-12-29 00:00:00"
+          ET.SubElement(vol, "package", content_id=content_id, passcode="00000000000000000000000000000000", storage_type="digital50", app_type="full")
+          files = ET.SubElement(pkg, "files", img_no="0")
+          for root, _, fnames in os.walk("pkg_src"):
+              for fn in fnames:
+                  full = os.path.join(root, fn)
+                  rel = os.path.relpath(full, "pkg_src").replace("\\", "/")
+                  ET.SubElement(files, "file", targ_path=rel, orig_path=full)
+          rootdir = ET.SubElement(pkg, "rootdir")
+          ET.SubElement(rootdir, "dir", targ_name="sce_sys")
+          ET.ElementTree(pkg).write("app.gp4", encoding="utf-8", xml_declaration=True)
           PY
-          for f in index.html script.js styles.css; do
-            [ -f "$f" ] && cp "$f" out/
-          done
-          zip -r "out/rave34-${{ inputs.title_id }}-bundle.zip" out
+          TITLE_ID="${{ inputs.title_id }}" /tmp/pkgtool/PkgTool.Core pkg_build app.gp4 dist
+          ls -lh dist/*.pkg
 
-      - name: Upload artifact
+      - name: Upload real PS4 PKG
         uses: actions/upload-artifact@v4
         with:
-          name: ps4-auto-${{ inputs.title_id }}
-          path: out/*.zip
+          name: ps4-pkg-${{ inputs.title_id }}
+          path: dist/*.pkg
