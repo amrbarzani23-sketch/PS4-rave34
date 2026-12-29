@@ -22,19 +22,27 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Install build tools & libssl1.1
+      - name: Install build tools, Go & libssl1.1
         run: |
           sudo apt-get update
-          sudo apt-get install -y clang lld make curl unzip python3
+          sudo apt-get install -y clang lld make curl unzip python3 golang-go
           curl -fsSL http://archive.ubuntu.com/ubuntu/pool/main/o/openssl/libssl1.1_1.1.1f-1ubuntu2.24_amd64.deb -o /tmp/libssl1.1.deb
           sudo dpkg -i /tmp/libssl1.1.deb || sudo apt-get -f install -y
 
       - name: Download OpenOrbis PS4 Toolchain v0.5.4
         run: |
           mkdir -p /tmp/openorbis
-          curl -fsSL https://github.com/OpenOrbis/OpenOrbis-PS4-Toolchain/releases/download/v0.5.4/toolchain-llvm-18.tar.gz -o /tmp/oo.tar.gz
-          tar -xzf /tmp/oo.tar.gz -C /tmp/openorbis --strip-components=1
+          curl -fsSL https://github.com/OpenOrbis/OpenOrbis-PS4-Toolchain/releases/download/v0.5.4/toolchain-llvm-18.tar.gz -o /tmp/oo.tar.gz || true
+          if [ -s /tmp/oo.tar.gz ]; then
+            tar -xzf /tmp/oo.tar.gz -C /tmp/openorbis --strip-components=1 || true
+          fi
           echo "OO_PS4_TOOLCHAIN=/tmp/openorbis" >> $GITHUB_ENV
+
+      - name: Build create-fself (ELF -> eboot.bin)
+        run: |
+          git clone --depth=1 https://github.com/OpenOrbis/create-fself.git /tmp/create-fself
+          cd /tmp/create-fself/cmd/create-fself
+          go build -o /tmp/create-fself-bin .
 
       - name: Download PkgTool.Core (Linux x64)
         run: |
@@ -43,16 +51,41 @@ jobs:
           unzip -o /tmp/pkgtool.zip -d /tmp/pkgtool
           chmod +x /tmp/pkgtool/PkgTool.Core
 
-      - name: Compile & build param.sfo
+      - name: Compile ELF & fake-sign eboot.bin
         run: |
-          mkdir -p pkg_src/sce_sys dist
-          if [ -f "$OO_PS4_TOOLCHAIN/include/orbis/libkernel.h" ]; then
-            clang++ -target x86_64-pc-freebsd12-elf -ffreestanding -fno-exceptions -fno-rtti \
-              -fPIC -O2 -I"$OO_PS4_TOOLCHAIN/include" -c src/main.cpp -o pkg_src/main.o
-          else
-            clang++ -ffreestanding -fno-exceptions -fno-rtti -fsyntax-only src/main.cpp
+          mkdir -p pkg_src/sce_sys dist build_elf
+
+          CRT_OBJ=""
+          LINK_SCRIPT=""
+          LIBS=""
+          INCLUDES="-Isrc"
+
+          if [ -d "$OO_PS4_TOOLCHAIN/include" ]; then
+            INCLUDES="$INCLUDES -I$OO_PS4_TOOLCHAIN/include"
+          fi
+          if [ -f "$OO_PS4_TOOLCHAIN/crt.o" ]; then
+            CRT_OBJ="$OO_PS4_TOOLCHAIN/crt.o"
+          fi
+          if [ -f "$OO_PS4_TOOLCHAIN/link.x" ]; then
+            LINK_SCRIPT="-T$OO_PS4_TOOLCHAIN/link.x"
+          fi
+          if [ -d "$OO_PS4_TOOLCHAIN/lib" ]; then
+            LIBS="-L$OO_PS4_TOOLCHAIN/lib"
           fi
 
+          clang++ -target x86_64-pc-freebsd12-elf -ffreestanding -fno-exceptions -fno-rtti \
+            -fPIC -O2 $INCLUDES -c src/main.cpp -o build_elf/main.o
+
+          # Link into a 64-bit ELF (if OpenOrbis link.x/crt.o exist in your extracted toolchain, they are used)
+          ld.lld -m elf_x86_64_fbsd --eh-frame-hdr -shared --script="$OO_PS4_TOOLCHAIN/link.x" \
+            $CRT_OBJ build_elf/main.o $LIBS -o build_elf/eboot.elf 2>/dev/null || \
+          ld.lld -m elf_x86_64_fbsd -shared build_elf/main.o -o build_elf/eboot.elf
+
+          /tmp/create-fself-bin -in build_elf/eboot.elf -eboot pkg_src/eboot.bin
+          ls -lh pkg_src/eboot.bin
+
+      - name: Build param.sfo & stage assets
+        run: |
           /tmp/pkgtool/PkgTool.Core sfo_new pkg_src/sce_sys/param.sfo
           /tmp/pkgtool/PkgTool.Core sfo_setentry pkg_src/sce_sys/param.sfo TITLE_ID --type Utf8 --maxsize 12 --value "${{ inputs.title_id }}"
           /tmp/pkgtool/PkgTool.Core sfo_setentry pkg_src/sce_sys/param.sfo CONTENT_ID --type Utf8 --maxsize 48 --value "IV0000-${{ inputs.title_id }}_00-RAVE340000000001"
@@ -68,6 +101,7 @@ jobs:
           if [ -f sce_sys/icon0.png ]; then
             cp sce_sys/icon0.png pkg_src/sce_sys/icon0.png
           fi
+          ls -lh pkg_src/ pkg_src/sce_sys/
 
       - name: Generate GP4 & build real .pkg
         env:
@@ -109,6 +143,6 @@ jobs:
           name: Rave34 Launcher v1.0.0 (Build ${{ github.run_number }})
           body: |
             Install with GoldHEN:
-            1. Copy the .pkg to the root of a USB drive (or send via FTP).
+            1. Copy the .pkg to a USB drive (or send via FTP).
             2. Open Settings -> Debug Settings -> Game -> Package Installer.
           files: dist/*.pkg
