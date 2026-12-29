@@ -31,12 +31,19 @@ jobs:
         run: |
           ls -la
           ls -la src
-          test -f src/main.c || (echo "Missing src/main.c" && exit 1)
+          if [ -f src/main.cpp ]; then
+            echo "ENTRY_SRC=src/main.cpp" >> $GITHUB_ENV
+          elif [ -f src/main.c ]; then
+            echo "ENTRY_SRC=src/main.c" >> $GITHUB_ENV
+          else
+            echo "Missing src/main.cpp or src/main.c"
+            exit 1
+          fi
           test -f Makefile || (echo "Missing Makefile" && exit 1)
 
       - name: Compile with OpenOrbis
         run: |
-          make -j"$(nproc)"
+          make -j"$(nproc)" ENTRY_SRC="$ENTRY_SRC" TITLE_ID="${{ inputs.title_id }}"
 
       - name: Stage build output
         run: |
