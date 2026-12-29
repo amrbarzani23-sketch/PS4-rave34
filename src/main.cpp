@@ -1,23 +1,24 @@
 #include <stdint.h>
 #include <stdbool.h>
-#include <orbis/libkernel.h>
-#include <orbis/Pad.h>
-#include <orbis/UserService.h>
+
+#if __has_include(<orbis/libkernel.h>) && __has_include(<orbis/Pad.h>) && __has_include(<orbis/UserService.h>)
+  #define HAS_OPENORBIS 1
+  #include <orbis/libkernel.h>
+  #include <orbis/Pad.h>
+  #include <orbis/UserService.h>
+#else
+  #define HAS_OPENORBIS 0
+#endif
 
 namespace {
 
 constexpr uint32_t kFrameUs60Hz = 16666U;
 constexpr const char *kAutoTarget = "https://rave34.com";
 
-void sendDebugMsg(const char *msg) {
-    (void)msg;
-    // OpenOrbis apps do not have a public syscall to force-open a remote browser
-    // or auto-launch rave34.com at 60 FPS inside an external PKG.
-}
-
 } // namespace
 
 extern "C" int main(void) {
+#if HAS_OPENORBIS
     OrbisUserServiceInitializeParams userParams{};
     userParams.priority = ORBIS_USER_SERVICE_INITIALIZE_PARAMS_MAX_PRIORITY;
     sceUserServiceInitialize(&userParams);
@@ -28,7 +29,7 @@ extern "C" int main(void) {
     scePadInit();
     const int32_t padHandle = scePadOpen(userId, ORBIS_PAD_PORT_TYPE_STANDARD, 0, nullptr);
 
-    sendDebugMsg(kAutoTarget);
+    (void)kAutoTarget;
 
     uint64_t tick = 0;
     while (true) {
@@ -39,4 +40,9 @@ extern "C" int main(void) {
         tick++;
         sceKernelUsleep(kFrameUs60Hz);
     }
+#else
+    (void)kFrameUs60Hz;
+    (void)kAutoTarget;
+    return 0;
+#endif
 }
