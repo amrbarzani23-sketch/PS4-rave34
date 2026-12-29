@@ -1,4 +1,7 @@
-name: Build Real PS4 PKG
+name: Build & Release PS4 PKG
+
+permissions:
+  contents: write
 
 on:
   workflow_dispatch:
@@ -40,16 +43,16 @@ jobs:
           unzip -o /tmp/pkgtool.zip -d /tmp/pkgtool
           chmod +x /tmp/pkgtool/PkgTool.Core
 
-      - name: Stage app folder & build param.sfo
+      - name: Compile & build param.sfo
         run: |
           mkdir -p pkg_src/sce_sys dist
-          # Compile your C++ source if OpenOrbis headers are present
           if [ -f "$OO_PS4_TOOLCHAIN/include/orbis/libkernel.h" ]; then
             clang++ -target x86_64-pc-freebsd12-elf -ffreestanding -fno-exceptions -fno-rtti \
               -fPIC -O2 -I"$OO_PS4_TOOLCHAIN/include" -c src/main.cpp -o pkg_src/main.o
+          else
+            clang++ -ffreestanding -fno-exceptions -fno-rtti -fsyntax-only src/main.cpp
           fi
 
-          # Create a real PARAM.SFO using PkgTool.Core
           /tmp/pkgtool/PkgTool.Core sfo_new pkg_src/sce_sys/param.sfo
           /tmp/pkgtool/PkgTool.Core sfo_setentry pkg_src/sce_sys/param.sfo TITLE_ID --type Utf8 --maxsize 12 --value "${{ inputs.title_id }}"
           /tmp/pkgtool/PkgTool.Core sfo_setentry pkg_src/sce_sys/param.sfo CONTENT_ID --type Utf8 --maxsize 48 --value "IV0000-${{ inputs.title_id }}_00-RAVE340000000001"
@@ -59,7 +62,6 @@ jobs:
           /tmp/pkgtool/PkgTool.Core sfo_setentry pkg_src/sce_sys/param.sfo CATEGORY --type Utf8 --maxsize 4 --value "gd"
           /tmp/pkgtool/PkgTool.Core sfo_setentry pkg_src/sce_sys/param.sfo SYSTEM_VER --type Integer --maxsize 4 --value 0
 
-          # Copy existing web assets & icon if present
           for f in index.html script.js styles.css; do
             [ -f "$f" ] && cp "$f" pkg_src/
           done
@@ -68,6 +70,8 @@ jobs:
           fi
 
       - name: Generate GP4 & build real .pkg
+        env:
+          TITLE_ID: ${{ inputs.title_id }}
         run: |
           python3 - <<'PY'
           import os, xml.etree.ElementTree as ET
@@ -89,11 +93,22 @@ jobs:
           ET.SubElement(rootdir, "dir", targ_name="sce_sys")
           ET.ElementTree(pkg).write("app.gp4", encoding="utf-8", xml_declaration=True)
           PY
-          TITLE_ID="${{ inputs.title_id }}" /tmp/pkgtool/PkgTool.Core pkg_build app.gp4 dist
+          /tmp/pkgtool/PkgTool.Core pkg_build app.gp4 dist
           ls -lh dist/*.pkg
 
-      - name: Upload real PS4 PKG
+      - name: Upload PS4 PKG artifact
         uses: actions/upload-artifact@v4
         with:
           name: ps4-pkg-${{ inputs.title_id }}
           path: dist/*.pkg
+
+      - name: Publish public GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: v1.0.0-${{ github.run_number }}
+          name: Rave34 Launcher v1.0.0 (Build ${{ github.run_number }})
+          body: |
+            Install with GoldHEN:
+            1. Copy the .pkg to the root of a USB drive (or send via FTP).
+            2. Open Settings -> Debug Settings -> Game -> Package Installer.
+          files: dist/*.pkg
