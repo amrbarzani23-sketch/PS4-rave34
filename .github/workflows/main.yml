@@ -1,194 +1,45 @@
-name: Build Drive on Snow PS4 Homebrew PKG
+name: PS4 Homebrew Build Skeleton
 
 on:
   workflow_dispatch:
     inputs:
-      version:
-        description: "Release tag (e.g. v1.0.6)"
+      title_id:
+        description: "Homebrew Title ID (9 chars)"
         required: true
-        default: "v1.0.6"
-
-permissions:
-  contents: write
+        default: "RAVE34001"
+      app_version:
+        description: "Version"
+        required: true
+        default: "01.00"
 
 jobs:
-  build-ps4-pkg:
+  build:
     runs-on: ubuntu-latest
-
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Install build tools & real OpenSSL 1.1
+      - name: Install basic build tools
         run: |
           sudo apt-get update
-          sudo apt-get install -y clang lld make unzip curl git python3 file
-          curl -fL "http://nz2.archive.ubuntu.com/ubuntu/pool/main/o/openssl/libssl1.1_1.1.1f-1ubuntu2.24_amd64.deb" -o /tmp/libssl1.1.deb
-          sudo dpkg -i /tmp/libssl1.1.deb
-          rm -f /tmp/libssl1.1.deb
-          sudo ldconfig
-          ls -la /usr/lib/x86_64-linux-gnu/libssl.so.1.1
+          sudo apt-get install -y build-essential cmake ninja-build python3 zip
 
-      - name: Download OpenOrbis PS4 Toolchain
+      - name: Check homebrew project layout
         run: |
-          mkdir -p "$HOME/openorbis"
-          URL=$(curl -sL https://api.github.com/repos/OpenOrbis/OpenOrbis-PS4-Toolchain/releases/latest | grep -oE '"browser_download_url": "[^"]*\.(tar\.gz|zip)"' | head -n 1 | cut -d'"' -f4)
-          curl -fL "$URL" -o tc_archive
-          if echo "$URL" | grep -q '\.tar\.gz$'; then tar -xzf tc_archive -C "$HOME/openorbis"; else unzip -q tc_archive -d "$HOME/openorbis"; fi
-          rm -f tc_archive
-          H=$(find "$HOME/openorbis" -path "*/include/orbis/libkernel.h" | head -n 1)
-          echo "OO_PS4_TOOLCHAIN=$(dirname "$(dirname "$(dirname "$H")")")" >> "$GITHUB_ENV"
+          ls -la
+          test -f src/main.c || (echo "Missing src/main.c" && exit 1)
 
-      - name: Write src/main.cpp (launches rave34.com)
+      - name: Placeholder - Compile eboot.bin with OpenOrbis
         run: |
-          mkdir -p src
-          cat <<'EOF' > src/main.cpp
-          #include <stdint.h>
+          mkdir -p build/sce_sys
+          # Wire your self-hosted runner or cached OpenOrbis toolchain here:
+          # make -j$(nproc) && create-fself ...
+          echo "Add OpenOrbis toolchain + LibOrbisPkg (orbis-pub-cmd) here to emit a real .pkg"
+          exit 1
 
-          struct SceSystemServiceLaunchWebBrowserParam {
-              uint32_t size;
-              uint32_t reserved;
-          };
-
-          extern "C" {
-              int sceUserServiceInitialize(const void* params);
-              int sceSystemServiceHideSplashScreen();
-              int sceSystemServiceLaunchWebBrowser(const char* uri, const SceSystemServiceLaunchWebBrowserParam* param);
-              int sceKernelUsleep(unsigned int microseconds);
-          }
-
-          int main(int argc, const char* argv[]) {
-              (void)argc;
-              (void)argv;
-
-              sceUserServiceInitialize(nullptr);
-              sceSystemServiceHideSplashScreen();
-
-              SceSystemServiceLaunchWebBrowserParam param;
-              param.size = sizeof(param);
-              param.reserved = 0;
-
-              sceSystemServiceLaunchWebBrowser("https://rave34.com", &param);
-
-              for (int i = 0; i < 60; i++) {
-                  sceKernelUsleep(100000);
-              }
-              return 0;
-          }
-          EOF
-
-      - name: Ensure sce_sys/icon0.png exists (512x512)
-        run: |
-          mkdir -p sce_sys
-          if [ ! -f sce_sys/icon0.png ]; then
-            python3 - <<'PY'
-          import struct, zlib
-          w, h = 512, 512
-          raw = b"".join(b"\x00" + b"\x18\x2c\x48" * w for _ in range(h))
-          def chunk(t, d):
-              return struct.pack(">I", len(d)) + t + d + struct.pack(">I", zlib.crc32(t + d) & 0xffffffff)
-          png = b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", w, h, 8, 2, 0, 0, 0)) + chunk(b"IDAT", zlib.compress(raw, 6)) + chunk(b"IEND", b"")
-          with open("sce_sys/icon0.png", "wb") as f:
-              f.write(png)
-          PY
-          fi
-
-      - name: Build eboot.bin, param.sfo, and copy sce_module PRXs
-        env:
-          DOTNET_SYSTEM_GLOBALIZATION_INVARIANT: "1"
-          CLR_OPENSSL_VERSION_OVERRIDE: "1.1"
-        run: |
-          TOOLCHAIN="$OO_PS4_TOOLCHAIN"
-          INC_DIR="$TOOLCHAIN/include"
-          LIB_DIR="$TOOLCHAIN/lib"
-          BIN_DIR="$TOOLCHAIN/bin/linux"
-
-          clang++ -target x86_64-pc-freebsd12-elf -fPIC -funwind-tables -O2 -std=c++17 -I"$INC_DIR" -c src/main.cpp -o main.o
-          ld.lld -m elf_x86_64 -pie --script "$TOOLCHAIN/link.x" --eh-frame-hdr -L"$LIB_DIR" "$LIB_DIR/crt1.o" main.o -lc -lSceLibcInternal -lSceUserService -lSceSystemService -lkernel -o eboot.elf
-          "$BIN_DIR/create-fself" --in=eboot.elf --eboot=eboot.bin --paid 0x3800000000010003
-
-          mkdir -p pkg_layout/sce_sys pkg_layout/sce_module
-          cp eboot.bin pkg_layout/eboot.bin
-          cp sce_sys/icon0.png pkg_layout/sce_sys/icon0.png
-
-          for mod in libc.prx libSceFios2.prx; do
-            FOUND=$(find "$TOOLCHAIN" -name "$mod" | head -n 1)
-            if [ -n "$FOUND" ]; then cp "$FOUND" "pkg_layout/sce_module/$mod"; fi
-          done
-          ls -la pkg_layout/sce_module || true
-
-          "$BIN_DIR/PkgTool.Core" sfo_new pkg_layout/sce_sys/param.sfo
-          "$BIN_DIR/PkgTool.Core" sfo_setentry pkg_layout/sce_sys/param.sfo APP_TYPE --type Integer --maxsize 4 --value 1
-          "$BIN_DIR/PkgTool.Core" sfo_setentry pkg_layout/sce_sys/param.sfo APP_VER --type Utf8 --maxsize 8 --value "01.00"
-          "$BIN_DIR/PkgTool.Core" sfo_setentry pkg_layout/sce_sys/param.sfo ATTRIBUTE --type Integer --maxsize 4 --value 0
-          "$BIN_DIR/PkgTool.Core" sfo_setentry pkg_layout/sce_sys/param.sfo CATEGORY --type Utf8 --maxsize 4 --value "gd"
-          "$BIN_DIR/PkgTool.Core" sfo_setentry pkg_layout/sce_sys/param.sfo CONTENT_ID --type Utf8 --maxsize 48 --value "IV0000-SNOW00001_00-DRIVEONSNOW00001"
-          "$BIN_DIR/PkgTool.Core" sfo_setentry pkg_layout/sce_sys/param.sfo DOWNLOAD_DATA_SIZE --type Integer --maxsize 4 --value 0
-          "$BIN_DIR/PkgTool.Core" sfo_setentry pkg_layout/sce_sys/param.sfo SYSTEM_VER --type Integer --maxsize 4 --value 0
-          "$BIN_DIR/PkgTool.Core" sfo_setentry pkg_layout/sce_sys/param.sfo TITLE --type Utf8 --maxsize 128 --value "Drive on Snow"
-          "$BIN_DIR/PkgTool.Core" sfo_setentry pkg_layout/sce_sys/param.sfo TITLE_ID --type Utf8 --maxsize 12 --value "SNOW00001"
-          "$BIN_DIR/PkgTool.Core" sfo_setentry pkg_layout/sce_sys/param.sfo VERSION --type Utf8 --maxsize 8 --value "01.00"
-
-      - name: Generate drive_on_snow.gp4 & build PKG
-        env:
-          DOTNET_SYSTEM_GLOBALIZATION_INVARIANT: "1"
-          CLR_OPENSSL_VERSION_OVERRIDE: "1.1"
-        run: |
-          python3 - <<'PY'
-          import os
-          files = []
-          for root, _, fnames in os.walk("pkg_layout"):
-              for fn in sorted(fnames):
-                  full = os.path.join(root, fn).replace("\\", "/")
-                  rel = os.path.relpath(full, "pkg_layout").replace("\\", "/")
-                  files.append((rel, full))
-
-          lines = [
-              '<?xml version="1.0"?>',
-              '<psproject fmt="gp4" version="1000">',
-              '  <volume>',
-              '    <volume_type>pkg_ps4_app</volume_type>',
-              '    <volume_id>PS4VOLUME</volume_id>',
-              '    <volume_ts>2026-12-26 00:00:00</volume_ts>',
-              '    <package content_id="IV0000-SNOW00001_00-DRIVEONSNOW00001" passcode="00000000000000000000000000000000" storage_type="digital50" app_type="full"/>',
-              '    <chunk_info chunk_count="1" scenario_count="1">',
-              '      <chunks><chunk id="0" layer_no="0" label="Chunk0"/></chunks>',
-              '      <scenarios default_id="0"><scenario id="0" initial_chunk_count="1" label="Scenario0">0</scenario></scenarios>',
-              '    </chunk_info>',
-              '  </volume>',
-              '  <files img_no="0">',
-          ]
-          for rel, full in files:
-              lines.append(f'    <file targ_path="{rel}" orig_path="{full}"/>')
-          lines.append('  </files>')
-          lines.append('  <rootdir>')
-          lines.append('    <dir targ_name="sce_sys">')
-          for rel, full in files:
-              if rel.startswith("sce_sys/"):
-                  lines.append(f'      <file targ_name="{os.path.basename(rel)}" orig_path="{full}"/>')
-          lines.append('    </dir>')
-          if any(r.startswith("sce_module/") for r, _ in files):
-              lines.append('    <dir targ_name="sce_module">')
-              for rel, full in files:
-                  if rel.startswith("sce_module/"):
-                      lines.append(f'      <file targ_name="{os.path.basename(rel)}" orig_path="{full}"/>')
-              lines.append('    </dir>')
-          lines.append('    <file targ_name="eboot.bin" orig_path="pkg_layout/eboot.bin"/>')
-          lines.append('  </rootdir>')
-          lines.append('</psproject>')
-          with open("drive_on_snow.gp4", "w", newline="\n") as f:
-              f.write("\n".join(lines) + "\n")
-          PY
-          cat drive_on_snow.gp4
-          "$OO_PS4_TOOLCHAIN/bin/linux/PkgTool.Core" pkg_build drive_on_snow.gp4 .
-
-      - name: Locate built PKG
-        id: find_pkg
-        run: echo "pkg_path=$(ls *.pkg 2>/dev/null | head -n 1)" >> "$GITHUB_OUTPUT"
-
-      - name: Publish GitHub Release
-        if: steps.find_pkg.outputs.pkg_path != ''
-        uses: softprops/action-gh-release@v2
+      - name: Upload build output
+        if: always()
+        uses: actions/upload-artifact@v4
         with:
-          tag_name: ${{ inputs.version }}
-          files: ${{ steps.find_pkg.outputs.pkg_path }}
+          name: ps4-homebrew-output
+          path: build/**
