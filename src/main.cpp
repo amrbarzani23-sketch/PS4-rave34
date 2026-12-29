@@ -1,85 +1,169 @@
-#include <stdio.h>
-#include <stdlib.h>
-#include <stdbool.h>
-#include <stdint.h>
+#include <cstdio>
+#include <cstdlib>
+#include <cstdint>
+#include <cstring>
 #include <orbis/libkernel.h>
 #include <orbis/Pad.h>
 #include <orbis/UserService.h>
 
-#define TARGET_URL "https://rave34.com"
+namespace {
 
-int main(void) {
-    // Initialize UserService & DualShock 4 controller
-    OrbisUserServiceInitializeParams userParams = {
-        ORBIS_USER_SERVICE_INITIALIZE_PARAMS_MAX_PRIORITY
+constexpr const char *kTargetUrl = "https://rave34.com";
+constexpr uint64_t kFrameUs60Hz = 16666ULL;
+
+enum class ProfileId {
+    TvBalanced = 0,
+    DesktopUserAgent,
+    LowMemorySafe
+};
+
+struct LauncherState {
+    int selected = 0;
+    ProfileId profile = ProfileId::TvBalanced;
+    uint64_t frames = 0;
+    uint64_t lastTickUs = 0;
+    uint64_t lastDeltaUs = kFrameUs60Hz;
+    bool showTelemetry = true;
+    char statusLine[128] = "Ready on PS4 DualShock 4";
+};
+
+const char *profileName(ProfileId p) {
+    switch (p) {
+        case ProfileId::TvBalanced:     return "TV Balanced (1080p fit)";
+        case ProfileId::DesktopUserAgent: return "Desktop UA Hint (header only)";
+        case ProfileId::LowMemorySafe:  return "Low-RAM Safe (fewer tabs)";
+    }
+    return "Unknown";
+}
+
+void setStatus(LauncherState &s, const char *msg) {
+    std::snprintf(s.statusLine, sizeof(s.statusLine), "%s", msg);
+}
+
+void renderScreen(const LauncherState &s, const OrbisPadData &pad) {
+    const char *menu[4] = {
+        "Launch Target Info (rave34.com)",
+        "Cycle Launch Profile",
+        "Toggle Telemetry Readout",
+        "Exit to XMB"
     };
+
+    double approxLoopHz = (s.lastDeltaUs > 0) ? (1000000.0 / static_cast<double>(s.lastDeltaUs)) : 0.0;
+
+    std::printf("\x1b[2J\x1b[H");
+    std::printf("==============================================\n");
+    std::printf("  PS4 Homebrew Launcher (src/main.cpp)       \n");
+    std::printf("==============================================\n");
+    std::printf("Target  : %s\n", kTargetUrl);
+    std::printf("Profile : %s\n", profileName(s.profile));
+    std::printf("Status  : %s\n\n", s.statusLine);
+
+    for (int i = 0; i < 4; ++i) {
+        std::printf(" %s %d. %s\n", (i == s.selected) ? ">" : " ", i + 1, menu[i]);
+    }
+
+    if (s.showTelemetry) {
+        std::printf("\n--- Telemetry ---\n");
+        std::printf("Frames: %llu | Loop Pace: %.1f Hz (dt=%llu us)\n",
+                    static_cast<unsigned long long>(s.frames),
+                    approxLoopHz,
+                    static_cast<unsigned long long>(s.lastDeltaUs));
+        std::printf("Pad: %s | L-Stick(%u,%u) R-Stick(%u,%u)\n",
+                    pad.connected ? "Connected" : "Disconnected",
+                    pad.leftStick.x, pad.leftStick.y,
+                    pad.rightStick.x, pad.rightStick.y);
+    }
+
+    std::printf("\n[D-Pad] Move  [L1/R1] Profile  [X] Select  [O] Exit\n");
+}
+
+} // namespace
+
+int main() {
+    OrbisUserServiceInitializeParams userParams{};
+    userParams.priority = ORBIS_USER_SERVICE_INITIALIZE_PARAMS_MAX_PRIORITY;
     sceUserServiceInitialize(&userParams);
 
     int32_t userId = -1;
     sceUserServiceGetInitialUser(&userId);
 
     scePadInit();
-    int32_t padHandle = scePadOpen(userId, ORBIS_PAD_PORT_TYPE_STANDARD, 0, NULL);
+    const int32_t padHandle = scePadOpen(userId, ORBIS_PAD_PORT_TYPE_STANDARD, 0, nullptr);
     if (padHandle < 0) {
-        printf("[ERROR] Controller init failed (%d)\n", padHandle);
+        std::printf("[ERROR] scePadOpen failed: %d\n", padHandle);
         sceKernelSleep(3);
         return -1;
     }
 
-    int selected = 0;
-    const int itemCount = 3;
-    const char *items[3] = {
-        "1. Open Target URL Info (rave34.com)",
-        "2. Test Controller & 60Hz Loop",
-        "3. Exit to PS4 XMB"
-    };
+    LauncherState state{};
+    state.lastTickUs = sceKernelGetProcessTime();
 
     uint32_t prevButtons = 0;
-    uint64_t frameCount = 0;
     bool running = true;
-    OrbisPadData padData;
 
     while (running) {
-        int ret = scePadReadState(padHandle, &padData);
-        if (ret == 0 && padData.connected) {
-            uint32_t pressed = padData.buttons & ~prevButtons;
-            prevButtons = padData.buttons;
+        const uint64_t nowUs = sceKernelGetProcessTime();
+        state.lastDeltaUs = (nowUs >= state.lastTickUs) ? (nowUs - state.lastTickUs) : kFrameUs60Hz;
+        state.lastTickUs = nowUs;
+
+        OrbisPadData pad{};
+        const int ret = scePadReadState(padHandle, &pad);
+        if (ret == 0 && pad.connected) {
+            const uint32_t pressed = pad.buttons & ~prevButtons;
+            prevButtons = pad.buttons;
+
+            // Quick exit combo: L1 + R1 + OPTIONS
+            const uint32_t quickExitMask =
+                ORBIS_PAD_BUTTON_L1 | ORBIS_PAD_BUTTON_R1 | ORBIS_PAD_BUTTON_OPTIONS;
+            if ((pad.buttons & quickExitMask) == quickExitMask) {
+                running = false;
+                break;
+            }
 
             if (pressed & ORBIS_PAD_BUTTON_UP) {
-                selected = (selected - 1 + itemCount) % itemCount;
+                state.selected = (state.selected + 3) % 4;
             }
             if (pressed & ORBIS_PAD_BUTTON_DOWN) {
-                selected = (selected + 1) % itemCount;
+                state.selected = (state.selected + 1) % 4;
             }
-            if (pressed & ORBIS_PAD_BUTTON_CROSS) {
-                if (selected == 0) {
-                    printf("\n[LAUNCH] Target: %s\n", TARGET_URL);
-                    printf("Tip: Open in Orbis Web / PS4 Browser with GoldHEN FPS Counter ON.\n");
-                } else if (selected == 1) {
-                    printf("\n[PAD] L-Stick:(%u,%u) R-Stick:(%u,%u) Frame:%llu\n",
-                           padData.leftStick.x, padData.leftStick.y,
-                           padData.rightStick.x, padData.rightStick.y,
-                           (unsigned long long)frameCount);
-                } else if (selected == 2) {
-                    running = false;
-                }
+            if (pressed & (ORBIS_PAD_BUTTON_L1 | ORBIS_PAD_BUTTON_R1)) {
+                int next = (static_cast<int>(state.profile) + 1) % 3;
+                state.profile = static_cast<ProfileId>(next);
+                setStatus(state, "Switched launch profile");
+            }
+            if (pressed & ORBIS_PAD_BUTTON_TRIANGLE) {
+                state.showTelemetry = !state.showTelemetry;
+                setStatus(state, state.showTelemetry ? "Telemetry ON" : "Telemetry OFF");
             }
             if (pressed & ORBIS_PAD_BUTTON_CIRCLE) {
                 running = false;
             }
-
-            printf("\x1b[2J\x1b[H");
-            printf("=== PS4 Homebrew Launcher ===\n");
-            printf("Loop: 60 Hz pacing | Frame: %llu\n\n", (unsigned long long)frameCount);
-            for (int i = 0; i < itemCount; i++) {
-                printf(" %s %s\n", (i == selected) ? ">" : " ", items[i]);
+            if (pressed & ORBIS_PAD_BUTTON_CROSS) {
+                switch (state.selected) {
+                    case 0:
+                        setStatus(state, "Use OrbisWeb / GoldHEN FPS overlay for live page");
+                        break;
+                    case 1: {
+                        int next = (static_cast<int>(state.profile) + 1) % 3;
+                        state.profile = static_cast<ProfileId>(next);
+                        setStatus(state, "Profile updated");
+                        break;
+                    }
+                    case 2:
+                        state.showTelemetry = !state.showTelemetry;
+                        setStatus(state, "Toggled telemetry");
+                        break;
+                    case 3:
+                        running = false;
+                        break;
+                }
             }
-            printf("\n[D-Pad] Move  [X] Select  [O] Exit\n");
+
+            renderScreen(state, pad);
         }
 
-        frameCount++;
-        // 60 Hz loop pacing (~16.6 ms per frame)
-        sceKernelUsleep(16666);
+        state.frames++;
+        sceKernelUsleep(static_cast<uint32_t>(kFrameUs60Hz));
     }
 
     scePadClose(padHandle);
