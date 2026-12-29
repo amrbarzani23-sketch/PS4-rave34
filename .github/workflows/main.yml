@@ -1,16 +1,12 @@
-name: PS4 Homebrew Build Skeleton
+name: Build PS4 Homebrew (OpenOrbis v0.5.4)
 
 on:
   workflow_dispatch:
     inputs:
       title_id:
-        description: "Homebrew Title ID (9 chars)"
+        description: "Title ID (9 chars)"
         required: true
         default: "RAVE34001"
-      app_version:
-        description: "Version"
-        required: true
-        default: "01.00"
 
 jobs:
   build:
@@ -19,27 +15,39 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Install basic build tools
+      - name: Install clang, lld & build tools
         run: |
           sudo apt-get update
-          sudo apt-get install -y build-essential cmake ninja-build python3 zip
+          sudo apt-get install -y clang lld make zip curl
 
-      - name: Check homebrew project layout
+      - name: Download OpenOrbis PS4 Toolchain v0.5.4
+        run: |
+          mkdir -p /tmp/openorbis
+          curl -L https://github.com/OpenOrbis/OpenOrbis-PS4-Toolchain/releases/download/v0.5.4/toolchain-llvm-18.tar.gz -o /tmp/oo.tar.gz
+          tar -xzf /tmp/oo.tar.gz -C /tmp/openorbis --strip-components=1
+          echo "OO_PS4_TOOLCHAIN=/tmp/openorbis" >> $GITHUB_ENV
+
+      - name: Verify project files
         run: |
           ls -la
+          ls -la src
           test -f src/main.c || (echo "Missing src/main.c" && exit 1)
+          test -f Makefile || (echo "Missing Makefile" && exit 1)
 
-      - name: Placeholder - Compile eboot.bin with OpenOrbis
+      - name: Compile with OpenOrbis
         run: |
-          mkdir -p build/sce_sys
-          # Wire your self-hosted runner or cached OpenOrbis toolchain here:
-          # make -j$(nproc) && create-fself ...
-          echo "Add OpenOrbis toolchain + LibOrbisPkg (orbis-pub-cmd) here to emit a real .pkg"
-          exit 1
+          make -j"$(nproc)"
 
-      - name: Upload build output
+      - name: Stage build output
+        run: |
+          mkdir -p dist
+          find . -maxdepth 3 \( -name "eboot.bin" -o -name "*.pkg" -o -name "*.elf" \) -exec cp {} dist/ \;
+          ls -la dist
+
+      - name: Upload artifact
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: ps4-homebrew-output
-          path: build/**
+          name: ps4-build-${{ inputs.title_id }}
+          path: dist/*
+          if-no-files-found: warn
