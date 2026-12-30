@@ -1,4 +1,4 @@
-name: Build B7 PS4 PKG
+name: Build B7 PS4 PKG & iOS IPA
 
 permissions:
   contents: write
@@ -11,7 +11,7 @@ on:
         required: true
         default: "B7WUP0001"
       app_title:
-        description: "XMB App Title"
+        description: "App Title"
         required: true
         default: "B7 Wuppertal"
       target_url:
@@ -23,9 +23,14 @@ on:
         required: true
         default: "com.rave34.b7wuppertal"
 
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   build-pkg:
     runs-on: ubuntu-22.04
+    timeout-minutes: 15
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -37,7 +42,7 @@ jobs:
           curl -fsSL http://archive.ubuntu.com/ubuntu/pool/main/o/openssl/libssl1.1_1.1.1f-1ubuntu2.24_amd64.deb -o /tmp/libssl1.1.deb
           sudo dpkg -i /tmp/libssl1.1.deb || sudo apt-get -f install -y
 
-      - name: Download OpenOrbis PS4 Toolchain (non-blocking)
+      - name: Download OpenOrbis PS4 Toolchain (optional)
         run: |
           mkdir -p /tmp/openorbis
           curl -fsSL https://github.com/OpenOrbis/OpenOrbis-PS4-Toolchain/releases/download/v0.5.4/toolchain-llvm-18.tar.gz -o /tmp/oo.tar.gz || true
@@ -83,7 +88,7 @@ jobs:
           /tmp/create-fself-bin -in build_elf/eboot.elf -eboot pkg_src/eboot.bin
           test -s pkg_src/eboot.bin
 
-      - name: Build param.sfo, GP4 & real .pkg
+      - name: Build param.sfo, GP4 & .pkg
         env:
           TITLE_ID: ${{ inputs.title_id }}
           APP_TITLE: ${{ inputs.app_title }}
@@ -130,18 +135,20 @@ jobs:
           path: dist/*.pkg
 
   build-ios-ipa:
-    runs-on: macos-latest
+    runs-on: macos-15
+    timeout-minutes: 15
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Create unsigned iOS WKWebView wrapper project
+      - name: Create unsigned iOS WKWebView app
         env:
           APP_TITLE: ${{ inputs.app_title }}
           BUNDLE_ID: ${{ inputs.ios_bundle_id }}
           TARGET_URL: ${{ inputs.target_url }}
         run: |
-          mkdir -p ios_src/B7Wrapper.xcodeproj
+          mkdir -p ios_src build_ios/Payload/B7Wrapper.app dist_ipa
+
           cat > ios_src/AppDelegate.swift <<'SWIFT'
           import UIKit
           import WebKit
@@ -171,6 +178,7 @@ jobs:
               }
           }
           SWIFT
+
           python3 - <<'PY'
           import os
           p = "ios_src/AppDelegate.swift"
@@ -178,7 +186,7 @@ jobs:
           open(p, "w", encoding="utf-8").write(s.replace("__TARGET_URL__", os.environ["TARGET_URL"]))
           PY
 
-          cat > ios_src/Info.plist <<EOF
+          cat > build_ios/Payload/B7Wrapper.app/Info.plist <<EOF
           <?xml version="1.0" encoding="UTF-8"?>
           <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
           <plist version="1.0">
@@ -197,8 +205,6 @@ jobs:
             <string>B7Wrapper</string>
             <key>CFBundlePackageType</key>
             <string>APPL</string>
-            <key>UILaunchStoryboardName</key>
-            <string>LaunchScreen</string>
             <key>UISupportedInterfaceOrientations</key>
             <array>
               <string>UIInterfaceOrientationLandscapeLeft</string>
@@ -208,19 +214,14 @@ jobs:
           </plist>
           EOF
 
-      - name: Build & package unsigned .ipa
-        env:
-          APP_TITLE: ${{ inputs.app_title }}
-          BUNDLE_ID: ${{ inputs.ios_bundle_id }}
+      - name: Compile Swift binary & zip unsigned .ipa
         run: |
-          mkdir -p build_ios/Payload/B7Wrapper.app dist_ipa
           xcrun -sdk iphoneos swiftc \
             -target arm64-apple-ios15.0 \
             -parse-as-library \
             ios_src/AppDelegate.swift \
             -o build_ios/Payload/B7Wrapper.app/B7Wrapper
 
-          cp ios_src/Info.plist build_ios/Payload/B7Wrapper.app/Info.plist
           [ -f sce_sys/icon0.png ] && cp sce_sys/icon0.png build_ios/Payload/B7Wrapper.app/AppIcon60x60.png || true
 
           cd build_ios
@@ -235,29 +236,32 @@ jobs:
 
   release-both:
     needs: [build-pkg, build-ios-ipa]
+    if: always() && (needs.build-pkg.result == 'success' || needs.build-ios-ipa.result == 'success')
     runs-on: ubuntu-22.04
     steps:
-      - name: Download PKG artifact
+      - name: Download PKG artifact (if built)
+        if: needs.build-pkg.result == 'success'
         uses: actions/download-artifact@v4
         with:
           name: ps4-pkg-${{ inputs.title_id }}
           path: release_assets
 
-      - name: Download IPA artifact
+      - name: Download IPA artifact (if built)
+        if: needs.build-ios-ipa.result == 'success'
         uses: actions/download-artifact@v4
         with:
           name: ios-ipa-unsigned
           path: release_assets
 
-      - name: List assets for release
+      - name: Check files to release
         run: ls -lh release_assets/
 
-      - name: Publish GitHub Release with PKG & IPA
+      - name: Publish GitHub Release
         uses: softprops/action-gh-release@v2
         with:
           tag_name: v1.0.0-${{ github.run_number }}
-          name: B7 Wuppertal PS4 PKG + iOS IPA (Build ${{ github.run_number }})
+          name: B7 Wuppertal Release (Build ${{ github.run_number }})
           body: |
-            - PS4: Install the `.pkg` via GoldHEN Package Installer.
-            - iOS: Sideload and sign `B7-Wuppertal-unsigned.ipa` using ESign, Feather, or AltStore/SideStore.
+            - PS4: Install `.pkg` via GoldHEN Package Installer.
+            - iOS: Sign & install `B7-Wuppertal-unsigned.ipa` with ESign, Feather, or AltStore/SideStore.
           files: release_assets/*
