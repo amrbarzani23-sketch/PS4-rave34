@@ -38,16 +38,18 @@ jobs:
           fi
           echo "OO_PS4_TOOLCHAIN=/tmp/openorbis" >> $GITHUB_ENV
 
-      - name: Build create-fself (fix Windows replace paths in go.mod)
+      - name: Build create-fself (remove replace blocks cleanly)
         run: |
           rm -rf /tmp/create-fself
           git clone --depth=1 https://github.com/OpenOrbis/create-fself.git /tmp/create-fself
           python3 - <<'PY'
+          import re
           from pathlib import Path
           for p in Path("/tmp/create-fself").rglob("go.mod"):
-              lines = p.read_text(encoding="utf-8").splitlines()
-              cleaned = [ln for ln in lines if "replace " not in ln and not ln.strip().startswith("=>")]
-              p.write_text("\n".join(cleaned) + "\n", encoding="utf-8")
+              text = p.read_text(encoding="utf-8")
+              text = re.sub(r'(?m)^replace\s*\(.*?^\)\s*\n?', '', text, flags=re.DOTALL)
+              text = re.sub(r'(?m)^replace\s+[^\n]+\n?', '', text)
+              p.write_text(text, encoding="utf-8")
           PY
           cd /tmp/create-fself/cmd/create-fself
           go mod tidy || true
