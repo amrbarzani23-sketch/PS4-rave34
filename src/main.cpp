@@ -1,48 +1,33 @@
+// Smooth 60 FPS frame-paced OpenOrbis PS4 C++ skeleton.
+// Replace the renderFrame() stub with libSceVideoOut / Graphics2D drawing
+// once linked against the full OpenOrbis SDK stubs.
+
 #include <stdint.h>
-#include <stdbool.h>
 
-#if __has_include(<orbis/libkernel.h>) && __has_include(<orbis/Pad.h>) && __has_include(<orbis/UserService.h>)
-  #define HAS_OPENORBIS 1
-  #include <orbis/libkernel.h>
-  #include <orbis/Pad.h>
-  #include <orbis/UserService.h>
-#else
-  #define HAS_OPENORBIS 0
-#endif
+static volatile int g_running = 1;
 
-namespace {
+static void updateInput() {
+    // Poll DualShock 4 via scePadReadState() here
+}
 
-constexpr uint32_t kFrameUs60Hz = 16666U;
-constexpr const char *kAutoTarget = "https://rave34.com";
+static void renderFrame(uint32_t frameIndex) {
+    // Double-buffer swap + draw TV UI / textures here (keep work < 16.6 ms for 60 FPS)
+    (void)frameIndex;
+}
 
-} // namespace
+static void waitVSync() {
+    // Call sceVideoOutWaitVblank() when linked with libSceVideoOut
+}
 
-extern "C" int main(void) {
-#if HAS_OPENORBIS
-    OrbisUserServiceInitializeParams userParams{};
-    userParams.priority = ORBIS_USER_SERVICE_INITIALIZE_PARAMS_MAX_PRIORITY;
-    sceUserServiceInitialize(&userParams);
+extern "C" int _main(int argc, char** argv) {
+    (void)argc;
+    (void)argv;
 
-    int32_t userId = -1;
-    sceUserServiceGetInitialUser(&userId);
-
-    scePadInit();
-    const int32_t padHandle = scePadOpen(userId, ORBIS_PAD_PORT_TYPE_STANDARD, 0, nullptr);
-
-    (void)kAutoTarget;
-
-    uint64_t tick = 0;
-    while (true) {
-        if (padHandle >= 0) {
-            OrbisPadData pad{};
-            scePadReadState(padHandle, &pad);
-        }
-        tick++;
-        sceKernelUsleep(kFrameUs60Hz);
+    uint32_t frame = 0;
+    while (g_running) {
+        updateInput();
+        renderFrame(frame++);
+        waitVSync();
     }
-#else
-    (void)kFrameUs60Hz;
-    (void)kAutoTarget;
     return 0;
-#endif
 }
