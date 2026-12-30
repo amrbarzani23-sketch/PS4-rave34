@@ -1,4 +1,4 @@
-name: Build Rave34 PS4 Pack
+name: Build B7 PS4 PKG
 
 permissions:
   contents: write
@@ -9,82 +9,101 @@ on:
       title_id:
         description: "Title ID (9 chars)"
         required: true
-        default: "RAVE34001"
+        default: "B7WUP0001"
       app_title:
         description: "XMB App Title"
         required: true
-        default: "Rave34 Launcher"
+        default: "B7 Wuppertal"
+      target_url:
+        description: "Target Web URL"
+        required: true
+        default: "https://b7.talfahrt.dev"
 
 jobs:
-  package-rave34:
+  build-pkg:
     runs-on: ubuntu-22.04
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Install tools & libssl1.1
+      - name: Install build tools, Go & libssl1.1
         run: |
           sudo apt-get update
-          sudo apt-get install -y unzip zip python3 curl
+          sudo apt-get install -y clang lld make curl unzip python3 golang-go
           curl -fsSL http://archive.ubuntu.com/ubuntu/pool/main/o/openssl/libssl1.1_1.1.1f-1ubuntu2.24_amd64.deb -o /tmp/libssl1.1.deb
           sudo dpkg -i /tmp/libssl1.1.deb || sudo apt-get -f install -y
 
-      - name: Stage OrbisWeb /data/Wisp preset files
+      - name: Download OpenOrbis PS4 Toolchain
         run: |
-          mkdir -p release_pack/Wisp release_pack/sce_sys dist
-
-          cat > release_pack/Wisp/bookmarks.tsv <<'TSV'
-          Rave34	https://rave34.com
-          TSV
-
-          cat > release_pack/Wisp/settings.txt <<'TXT'
-          homepage=https://rave34.com
-          restore_tabs=never
-          TXT
-
-          [ -f sce_sys/icon0.png ] && cp sce_sys/icon0.png release_pack/sce_sys/icon0.png || true
-          cat > release_pack/README-PS4.txt <<'TXT'
-          1. Install OrbisWeb v1.10 (.pkg) via GoldHEN Package Installer.
-          2. Copy Wisp/bookmarks.tsv and Wisp/settings.txt into /data/Wisp/ on your PS4 (via FTP or OrbisWeb Files from PC).
-          3. Launch OrbisWeb to open Rave34 directly.
-          TXT
-
-      - name: Optional PKG build (if prebuilt eboot.bin exists)
-        env:
-          TITLE_ID: ${{ inputs.title_id }}
-          APP_TITLE: ${{ inputs.app_title }}
-        run: |
-          if [ ! -f prebuilt/eboot.bin ]; then
-            echo "No prebuilt/eboot.bin found; skipping raw .pkg build."
-            exit 0
+          mkdir -p /tmp/openorbis
+          curl -fsSL https://github.com/OpenOrbis/OpenOrbis-PS4-Toolchain/releases/download/v0.5.4/toolchain-llvm-18.tar.gz -o /tmp/oo.tar.gz || true
+          if [ -s /tmp/oo.tar.gz ]; then
+            tar -xzf /tmp/oo.tar.gz -C /tmp/openorbis --strip-components=1 || true
           fi
+          echo "OO_PS4_TOOLCHAIN=/tmp/openorbis" >> $GITHUB_ENV
 
-          mkdir -p /tmp/pkgtool pkg_src/sce_sys
+      - name: Build create-fself (local Go workspace)
+        run: |
+          rm -rf /tmp/create-fself
+          git clone --depth=1 https://github.com/OpenOrbis/create-fself.git /tmp/create-fself
+          cd /tmp/create-fself
+          go work init
+          find . -name "go.mod" -exec dirname {} \; | sort -u | xargs -r go work use
+          cd /tmp/create-fself/cmd/create-fself
+          go build -o /tmp/create-fself-bin .
+          /tmp/create-fself-bin -h || true
+
+      - name: Download PkgTool.Core (Linux x64)
+        run: |
+          mkdir -p /tmp/pkgtool
           curl -fsSL https://github.com/maxton/LibOrbisPkg/releases/download/v0.2/PkgTool.Core-linux-x64-0.2.231.zip -o /tmp/pkgtool.zip
           unzip -o /tmp/pkgtool.zip -d /tmp/pkgtool
           chmod +x /tmp/pkgtool/PkgTool.Core
 
-          cp prebuilt/eboot.bin pkg_src/eboot.bin
-          [ -f sce_sys/icon0.png ] && cp sce_sys/icon0.png pkg_src/sce_sys/icon0.png || true
+      - name: Compile ELF & fake-sign eboot.bin
+        run: |
+          mkdir -p pkg_src/sce_sys dist build_elf
 
+          cat > pkg_src/launch_url.txt <<EOF
+          ${{ inputs.target_url }}
+          EOF
+
+          INCLUDES="-Isrc"
+          [ -d "$OO_PS4_TOOLCHAIN/include" ] && INCLUDES="$INCLUDES -I$OO_PS4_TOOLCHAIN/include"
+
+          clang++ -target x86_64-pc-freebsd12-elf -ffreestanding -fno-exceptions -fno-rtti \
+            -fPIC -O2 $INCLUDES -DTARGET_URL="\"${{ inputs.target_url }}\"" \
+            -c src/main.cpp -o build_elf/main.o
+
+          ld.lld -m elf_x86_64_fbsd -shared build_elf/main.o -o build_elf/eboot.elf
+          /tmp/create-fself-bin -in build_elf/eboot.elf -eboot pkg_src/eboot.bin
+          test -s pkg_src/eboot.bin
+
+      - name: Build param.sfo, GP4 & real .pkg
+        env:
+          TITLE_ID: ${{ inputs.title_id }}
+          APP_TITLE: ${{ inputs.app_title }}
+        run: |
           /tmp/pkgtool/PkgTool.Core sfo_new pkg_src/sce_sys/param.sfo
           /tmp/pkgtool/PkgTool.Core sfo_setentry pkg_src/sce_sys/param.sfo TITLE_ID --type Utf8 --maxsize 12 --value "$TITLE_ID"
-          /tmp/pkgtool/PkgTool.Core sfo_setentry pkg_src/sce_sys/param.sfo CONTENT_ID --type Utf8 --maxsize 48 --value "IV0000-${TITLE_ID}_00-RAVE340000000001"
+          /tmp/pkgtool/PkgTool.Core sfo_setentry pkg_src/sce_sys/param.sfo CONTENT_ID --type Utf8 --maxsize 48 --value "IV0000-${TITLE_ID}_00-B7WUPPERTAL00001"
           /tmp/pkgtool/PkgTool.Core sfo_setentry pkg_src/sce_sys/param.sfo TITLE --type Utf8 --maxsize 128 --value "$APP_TITLE"
           /tmp/pkgtool/PkgTool.Core sfo_setentry pkg_src/sce_sys/param.sfo APP_VER --type Utf8 --maxsize 8 --value "01.00"
           /tmp/pkgtool/PkgTool.Core sfo_setentry pkg_src/sce_sys/param.sfo VERSION --type Utf8 --maxsize 8 --value "01.00"
           /tmp/pkgtool/PkgTool.Core sfo_setentry pkg_src/sce_sys/param.sfo CATEGORY --type Utf8 --maxsize 4 --value "gd"
           /tmp/pkgtool/PkgTool.Core sfo_setentry pkg_src/sce_sys/param.sfo SYSTEM_VER --type Integer --maxsize 4 --value 0
 
+          [ -f sce_sys/icon0.png ] && cp sce_sys/icon0.png pkg_src/sce_sys/icon0.png || true
+
           python3 - <<'PY'
           import os, xml.etree.ElementTree as ET
           title_id = os.environ["TITLE_ID"]
-          content_id = f"IV0000-{title_id}_00-RAVE340000000001"
+          content_id = f"IV0000-{title_id}_00-B7WUPPERTAL00001"
           pkg = ET.Element("psproject", fmt="gp4", version="1000")
           vol = ET.SubElement(pkg, "volume")
           ET.SubElement(vol, "volume_type").text = "pkg_ps4_app"
           ET.SubElement(vol, "volume_id").text = "PS4VOLUME"
-          ET.SubElement(vol, "volume_ts").text = "2026-12-30 00:00:00"
+          ET.SubElement(vol, "volume_ts").text = "2026-12-31 00:00:00"
           ET.SubElement(vol, "package", content_id=content_id, passcode="00000000000000000000000000000000", storage_type="digital50", app_type="full")
           files = ET.SubElement(pkg, "files", img_no="0")
           for root, _, fnames in os.walk("pkg_src"):
@@ -96,21 +115,19 @@ jobs:
           ET.SubElement(rootdir, "dir", targ_name="sce_sys")
           ET.ElementTree(pkg).write("app.gp4", encoding="utf-8", xml_declaration=True)
           PY
+
           /tmp/pkgtool/PkgTool.Core pkg_build app.gp4 dist
+          ls -lh dist/*.pkg
 
-      - name: Zip shareable pack
-        run: |
-          cd release_pack && zip -r ../dist/Rave34-PS4-Pack.zip .
-
-      - name: Upload artifact
+      - name: Upload .pkg artifact
         uses: actions/upload-artifact@v4
         with:
-          name: rave34-ps4-pack-${{ inputs.title_id }}
-          path: dist/*
+          name: ps4-pkg-${{ inputs.title_id }}
+          path: dist/*.pkg
 
-      - name: Publish GitHub Release
+      - name: Publish GitHub Release (.pkg only)
         uses: softprops/action-gh-release@v2
         with:
           tag_name: v1.0.0-${{ github.run_number }}
-          name: Rave34 PS4 Pack (Build ${{ github.run_number }})
-          files: dist/*
+          name: B7 Wuppertal PS4 PKG (Build ${{ github.run_number }})
+          files: dist/*.pkg
