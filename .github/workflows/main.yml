@@ -18,6 +18,10 @@ on:
         description: "Target Web URL"
         required: true
         default: "https://b7.talfahrt.dev"
+      ios_bundle_id:
+        description: "iOS Bundle ID"
+        required: true
+        default: "com.rave34.b7wuppertal"
 
 jobs:
   build-pkg:
@@ -33,7 +37,7 @@ jobs:
           curl -fsSL http://archive.ubuntu.com/ubuntu/pool/main/o/openssl/libssl1.1_1.1.1f-1ubuntu2.24_amd64.deb -o /tmp/libssl1.1.deb
           sudo dpkg -i /tmp/libssl1.1.deb || sudo apt-get -f install -y
 
-      - name: Download OpenOrbis PS4 Toolchain
+      - name: Download OpenOrbis PS4 Toolchain (non-blocking)
         run: |
           mkdir -p /tmp/openorbis
           curl -fsSL https://github.com/OpenOrbis/OpenOrbis-PS4-Toolchain/releases/download/v0.5.4/toolchain-llvm-18.tar.gz -o /tmp/oo.tar.gz || true
@@ -119,15 +123,141 @@ jobs:
           /tmp/pkgtool/PkgTool.Core pkg_build app.gp4 dist
           ls -lh dist/*.pkg
 
-      - name: Upload .pkg artifact
+      - name: Upload PS4 PKG artifact
         uses: actions/upload-artifact@v4
         with:
           name: ps4-pkg-${{ inputs.title_id }}
           path: dist/*.pkg
 
-      - name: Publish GitHub Release (.pkg only)
+  build-ios-ipa:
+    runs-on: macos-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Create unsigned iOS WKWebView wrapper project
+        env:
+          APP_TITLE: ${{ inputs.app_title }}
+          BUNDLE_ID: ${{ inputs.ios_bundle_id }}
+          TARGET_URL: ${{ inputs.target_url }}
+        run: |
+          mkdir -p ios_src/B7Wrapper.xcodeproj
+          cat > ios_src/AppDelegate.swift <<'SWIFT'
+          import UIKit
+          import WebKit
+
+          @main
+          class AppDelegate: UIResponder, UIApplicationDelegate {
+              var window: UIWindow?
+
+              func application(
+                  _ application: UIApplication,
+                  didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]?
+              ) -> Bool {
+                  let win = UIWindow(frame: UIScreen.main.bounds)
+                  let vc = UIViewController()
+                  let config = WKWebViewConfiguration()
+                  config.allowsInlineMediaPlayback = true
+                  let webView = WKWebView(frame: vc.view.bounds, configuration: config)
+                  webView.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+                  vc.view.addSubview(webView)
+                  if let url = URL(string: "__TARGET_URL__") {
+                      webView.load(URLRequest(url: url))
+                  }
+                  win.rootViewController = vc
+                  win.makeKeyAndVisible()
+                  self.window = win
+                  return true
+              }
+          }
+          SWIFT
+          python3 - <<'PY'
+          import os
+          p = "ios_src/AppDelegate.swift"
+          s = open(p, "r", encoding="utf-8").read()
+          open(p, "w", encoding="utf-8").write(s.replace("__TARGET_URL__", os.environ["TARGET_URL"]))
+          PY
+
+          cat > ios_src/Info.plist <<EOF
+          <?xml version="1.0" encoding="UTF-8"?>
+          <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+          <plist version="1.0">
+          <dict>
+            <key>CFBundleName</key>
+            <string>${APP_TITLE}</string>
+            <key>CFBundleDisplayName</key>
+            <string>${APP_TITLE}</string>
+            <key>CFBundleIdentifier</key>
+            <string>${BUNDLE_ID}</string>
+            <key>CFBundleVersion</key>
+            <string>1.0</string>
+            <key>CFBundleShortVersionString</key>
+            <string>1.0</string>
+            <key>CFBundleExecutable</key>
+            <string>B7Wrapper</string>
+            <key>CFBundlePackageType</key>
+            <string>APPL</string>
+            <key>UILaunchStoryboardName</key>
+            <string>LaunchScreen</string>
+            <key>UISupportedInterfaceOrientations</key>
+            <array>
+              <string>UIInterfaceOrientationLandscapeLeft</string>
+              <string>UIInterfaceOrientationLandscapeRight</string>
+            </array>
+          </dict>
+          </plist>
+          EOF
+
+      - name: Build & package unsigned .ipa
+        env:
+          APP_TITLE: ${{ inputs.app_title }}
+          BUNDLE_ID: ${{ inputs.ios_bundle_id }}
+        run: |
+          mkdir -p build_ios/Payload/B7Wrapper.app dist_ipa
+          xcrun -sdk iphoneos swiftc \
+            -target arm64-apple-ios15.0 \
+            -parse-as-library \
+            ios_src/AppDelegate.swift \
+            -o build_ios/Payload/B7Wrapper.app/B7Wrapper
+
+          cp ios_src/Info.plist build_ios/Payload/B7Wrapper.app/Info.plist
+          [ -f sce_sys/icon0.png ] && cp sce_sys/icon0.png build_ios/Payload/B7Wrapper.app/AppIcon60x60.png || true
+
+          cd build_ios
+          zip -qry ../dist_ipa/B7-Wuppertal-unsigned.ipa Payload
+          ls -lh ../dist_ipa/*.ipa
+
+      - name: Upload iOS IPA artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: ios-ipa-unsigned
+          path: dist_ipa/*.ipa
+
+  release-both:
+    needs: [build-pkg, build-ios-ipa]
+    runs-on: ubuntu-22.04
+    steps:
+      - name: Download PKG artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: ps4-pkg-${{ inputs.title_id }}
+          path: release_assets
+
+      - name: Download IPA artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: ios-ipa-unsigned
+          path: release_assets
+
+      - name: List assets for release
+        run: ls -lh release_assets/
+
+      - name: Publish GitHub Release with PKG & IPA
         uses: softprops/action-gh-release@v2
         with:
           tag_name: v1.0.0-${{ github.run_number }}
-          name: B7 Wuppertal PS4 PKG (Build ${{ github.run_number }})
-          files: dist/*.pkg
+          name: B7 Wuppertal PS4 PKG + iOS IPA (Build ${{ github.run_number }})
+          body: |
+            - PS4: Install the `.pkg` via GoldHEN Package Installer.
+            - iOS: Sideload and sign `B7-Wuppertal-unsigned.ipa` using ESign, Feather, or AltStore/SideStore.
+          files: release_assets/*
