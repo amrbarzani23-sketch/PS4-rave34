@@ -21,30 +21,23 @@ concurrency:
 
 jobs:
   build-pkg:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-22.04
     timeout-minutes: 15
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Install build tools, Go & libssl1.1
+      - name: Install tools & libssl1.1
         run: |
+          set -euo pipefail
           sudo apt-get update
-          sudo apt-get install -y clang lld make curl unzip python3 golang-go
+          sudo apt-get install -y clang lld curl unzip python3 golang-go ca-certificates
           curl -fsSL http://archive.ubuntu.com/ubuntu/pool/main/o/openssl/libssl1.1_1.1.1f-1ubuntu2.24_amd64.deb -o /tmp/libssl1.1.deb
           sudo dpkg -i /tmp/libssl1.1.deb || sudo apt-get -f install -y
 
-      - name: Download OpenOrbis PS4 Toolchain (optional)
-        run: |
-          mkdir -p /tmp/openorbis
-          curl -fsSL https://github.com/OpenOrbis/OpenOrbis-PS4-Toolchain/releases/download/v0.5.4/toolchain-llvm-18.tar.gz -o /tmp/oo.tar.gz || true
-          if [ -s /tmp/oo.tar.gz ]; then
-            tar -xzf /tmp/oo.tar.gz -C /tmp/openorbis --strip-components=1 || true
-          fi
-          echo "OO_PS4_TOOLCHAIN=/tmp/openorbis" >> $GITHUB_ENV
-
       - name: Build create-fself
         run: |
+          set -euo pipefail
           rm -rf /tmp/create-fself
           git clone --depth=1 https://github.com/OpenOrbis/create-fself.git /tmp/create-fself
           cd /tmp/create-fself
@@ -54,41 +47,63 @@ jobs:
           go build -o /tmp/create-fself-bin .
           /tmp/create-fself-bin -h || true
 
-      - name: Download PkgTool.Core (Linux x64)
+      - name: Download PkgTool.Core
         run: |
+          set -euo pipefail
           mkdir -p /tmp/pkgtool
           curl -fsSL https://github.com/maxton/LibOrbisPkg/releases/download/v0.2/PkgTool.Core-linux-x64-0.2.231.zip -o /tmp/pkgtool.zip
           unzip -o /tmp/pkgtool.zip -d /tmp/pkgtool
-          chmod +x /tmp/pkgtool/PkgTool.Core
+          PKG_BIN=$(find /tmp/pkgtool -type f -name "PkgTool.Core" | head -n 1)
+          test -n "$PKG_BIN"
+          chmod +x "$PKG_BIN"
+          echo "PKG_BIN=$PKG_BIN" >> "$GITHUB_ENV"
 
-      - name: Compile ELF & fake-sign eboot.bin (no URLs)
+      - name: Compile & fake-sign eboot.bin (no URLs)
         run: |
+          set -euo pipefail
           mkdir -p pkg_src/sce_sys dist build_elf
-          INCLUDES="-Isrc"
-          [ -d "$OO_PS4_TOOLCHAIN/include" ] && INCLUDES="$INCLUDES -I$OO_PS4_TOOLCHAIN/include"
+          test -f src/main.cpp
 
           clang++ -target x86_64-pc-freebsd12-elf -ffreestanding -fno-exceptions -fno-rtti \
-            -fPIC -O2 $INCLUDES -c src/main.cpp -o build_elf/main.o
+            -fPIC -O2 -Isrc -c src/main.cpp -o build_elf/main.o
 
           ld.lld -m elf_x86_64_fbsd -shared build_elf/main.o -o build_elf/eboot.elf
-          /tmp/create-fself-bin -in build_elf/eboot.elf --eboot pkg_src/eboot.bin --paid 0x3800000000000011
-          test -s pkg_src/eboot.bin
+
+          if /tmp/create-fself-bin -in build_elf/eboot.elf --eboot pkg_src/eboot.bin --paid 0x3800000000000011 2>/dev/null; then
+            true
+          else
+            /tmp/create-fself-bin -in build_elf/eboot.elf -eboot pkg_src/eboot.bin
+          fi
+          ls -lh pkg_src/eboot.bin
 
       - name: Build param.sfo, GP4 & .pkg
         env:
           TITLE_ID: ${{ inputs.title_id }}
           APP_TITLE: ${{ inputs.app_title }}
         run: |
-          /tmp/pkgtool/PkgTool.Core sfo_new pkg_src/sce_sys/param.sfo
-          /tmp/pkgtool/PkgTool.Core sfo_setentry pkg_src/sce_sys/param.sfo TITLE_ID --type Utf8 --maxsize 12 --value "$TITLE_ID"
-          /tmp/pkgtool/PkgTool.Core sfo_setentry pkg_src/sce_sys/param.sfo CONTENT_ID --type Utf8 --maxsize 48 --value "IV0000-${TITLE_ID}_00-B7WUPPERTAL00001"
-          /tmp/pkgtool/PkgTool.Core sfo_setentry pkg_src/sce_sys/param.sfo TITLE --type Utf8 --maxsize 128 --value "$APP_TITLE"
-          /tmp/pkgtool/PkgTool.Core sfo_setentry pkg_src/sce_sys/param.sfo APP_VER --type Utf8 --maxsize 8 --value "01.00"
-          /tmp/pkgtool/PkgTool.Core sfo_setentry pkg_src/sce_sys/param.sfo VERSION --type Utf8 --maxsize 8 --value "01.00"
-          /tmp/pkgtool/PkgTool.Core sfo_setentry pkg_src/sce_sys/param.sfo CATEGORY --type Utf8 --maxsize 4 --value "gd"
-          /tmp/pkgtool/PkgTool.Core sfo_setentry pkg_src/sce_sys/param.sfo SYSTEM_VER --type Integer --maxsize 4 --value 0
+          set -euo pipefail
+          "$PKG_BIN" sfo_new pkg_src/sce_sys/param.sfo
+          "$PKG_BIN" sfo_setentry pkg_src/sce_sys/param.sfo TITLE_ID --type Utf8 --maxsize 12 --value "$TITLE_ID"
+          "$PKG_BIN" sfo_setentry pkg_src/sce_sys/param.sfo CONTENT_ID --type Utf8 --maxsize 48 --value "IV0000-${TITLE_ID}_00-B7WUPPERTAL00001"
+          "$PKG_BIN" sfo_setentry pkg_src/sce_sys/param.sfo TITLE --type Utf8 --maxsize 128 --value "$APP_TITLE"
+          "$PKG_BIN" sfo_setentry pkg_src/sce_sys/param.sfo APP_VER --type Utf8 --maxsize 8 --value "01.00"
+          "$PKG_BIN" sfo_setentry pkg_src/sce_sys/param.sfo VERSION --type Utf8 --maxsize 8 --value "01.00"
+          "$PKG_BIN" sfo_setentry pkg_src/sce_sys/param.sfo CATEGORY --type Utf8 --maxsize 4 --value "gd"
+          "$PKG_BIN" sfo_setentry pkg_src/sce_sys/param.sfo SYSTEM_VER --type Integer --maxsize 4 --value 0
 
-          [ -f sce_sys/icon0.png ] && cp sce_sys/icon0.png pkg_src/sce_sys/icon0.png || true
+          if [ -f sce_sys/icon0.png ]; then
+            cp sce_sys/icon0.png pkg_src/sce_sys/icon0.png
+          else
+            python3 - <<'PY'
+            import struct, zlib
+            def png(w, h, rgba):
+                def chunk(tag, data):
+                    return struct.pack(">I", len(data)) + tag + data + struct.pack(">I", zlib.crc32(tag + data) & 0xffffffff)
+                raw = b"".join(b"\x00" + rgba for _ in range(h))
+                return b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", w, h, 8, 6, 0, 0, 0)) + chunk(b"IDAT", zlib.compress(raw)) + chunk(b"IEND", b"")
+            open("pkg_src/sce_sys/icon0.png", "wb").write(png(64, 64, b"\x0b\x12\x22\xff" * 64))
+            PY
+          fi
 
           python3 - <<'PY'
           import os, xml.etree.ElementTree as ET
@@ -111,8 +126,9 @@ jobs:
           ET.ElementTree(pkg).write("app.gp4", encoding="utf-8", xml_declaration=True)
           PY
 
-          /tmp/pkgtool/PkgTool.Core pkg_build app.gp4 dist
-          ls -lh dist/*.pkg
+          "$PKG_BIN" pkg_build app.gp4 dist
+          find dist -maxdepth 2 -type f -exec ls -lh {} +
+          test -n "$(find dist -name '*.pkg' -size +0c)"
 
       - name: Upload PS4 PKG artifact
         uses: actions/upload-artifact@v4
@@ -123,11 +139,7 @@ jobs:
       - name: Publish GitHub Release
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v1.0.0-${{ github.run_number }}
-          name: B7 Wuppertal PS4 PKG (Build ${{ github.run_number }})
-          body: |
-            Install on PS4 (GoldHEN):
-            1. Download the .pkg file below.
-            2. Copy to USB drive or transfer via FTP to your PS4.
-            3. Open Settings -> Debug Settings -> Game -> Package Installer.
+          tag_name: pkg-build-${{ github.run_number }}
+          name: PS4 PKG Build ${{ github.run_number }}
+          body: Install with GoldHEN Debug Settings -> Game -> Package Installer.
           files: dist/*.pkg
