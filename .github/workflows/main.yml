@@ -21,7 +21,7 @@ concurrency:
 
 jobs:
   build-pkg:
-    runs-on: ubuntu-22.04
+    runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
       - name: Checkout repository
@@ -43,7 +43,7 @@ jobs:
           fi
           echo "OO_PS4_TOOLCHAIN=/tmp/openorbis" >> $GITHUB_ENV
 
-      - name: Build create-fself (local Go workspace)
+      - name: Build create-fself
         run: |
           rm -rf /tmp/create-fself
           git clone --depth=1 https://github.com/OpenOrbis/create-fself.git /tmp/create-fself
@@ -61,7 +61,7 @@ jobs:
           unzip -o /tmp/pkgtool.zip -d /tmp/pkgtool
           chmod +x /tmp/pkgtool/PkgTool.Core
 
-      - name: Compile ELF & fake-sign eboot.bin
+      - name: Compile ELF & fake-sign eboot.bin (no URLs)
         run: |
           mkdir -p pkg_src/sce_sys dist build_elf
           INCLUDES="-Isrc"
@@ -71,7 +71,7 @@ jobs:
             -fPIC -O2 $INCLUDES -c src/main.cpp -o build_elf/main.o
 
           ld.lld -m elf_x86_64_fbsd -shared build_elf/main.o -o build_elf/eboot.elf
-          /tmp/create-fself-bin -in build_elf/eboot.elf -eboot pkg_src/eboot.bin
+          /tmp/create-fself-bin -in build_elf/eboot.elf --eboot pkg_src/eboot.bin --paid 0x3800000000000011
           test -s pkg_src/eboot.bin
 
       - name: Build param.sfo, GP4 & .pkg
@@ -120,13 +120,14 @@ jobs:
           name: ps4-pkg-${{ inputs.title_id }}
           path: dist/*.pkg
 
-      - name: Publish GitHub Release (.pkg only)
+      - name: Publish GitHub Release
         uses: softprops/action-gh-release@v2
         with:
           tag_name: v1.0.0-${{ github.run_number }}
           name: B7 Wuppertal PS4 PKG (Build ${{ github.run_number }})
           body: |
-            Install with GoldHEN:
-            1. Copy the .pkg to a USB drive (or send via FTP).
-            2. Open Settings -> Debug Settings -> Game -> Package Installer.
+            Install on PS4 (GoldHEN):
+            1. Download the .pkg file below.
+            2. Copy to USB drive or transfer via FTP to your PS4.
+            3. Open Settings -> Debug Settings -> Game -> Package Installer.
           files: dist/*.pkg
